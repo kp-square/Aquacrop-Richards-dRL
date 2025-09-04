@@ -1,0 +1,3 @@
+[submodule "aquacrop"]
+	path = aquacrop
+	url = https://github.com/kp-square/Aquacrop-Richards.git

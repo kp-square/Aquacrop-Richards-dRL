@@ -1,0 +1,466 @@
+import gymnasium as gym
+from gymnasium import spaces
+import numpy as np
+import datetime
+import random
+import os
+import sys
+
+sys.path.insert(0, os.path.abspath(".."))
+
+from aquacrop.aquacrop import AquaCropModel, Soil, Crop, InitialWaterContent
+# from aquacrop.aquacrop.utils import prepare_weather, get_filepath
+from aquacrop.aquacrop.entities.irrigationManagement import IrrigationManagement
+from aquacrop.aquacrop.entities.co2 import CO2
+
+south_carolina_cotton_config = dict(
+    name='south_carolina_cotton',
+    gendf=None,  # generated and processed weather dataframe
+    year1=1,  # lower bound on train years
+    year2=70,  # upper bound on train years
+    crop='Cotton',  # crop type (str or CropClass)
+    planting_date='04/15',  # Typical South Carolina cotton planting date (adjust as needed)
+    soil='SandyLoam',  # Common soil type for cotton in SC (adjust to specific region if needed)
+    dayshift=1,  # maximum number of days to simulate at start of season (randomly drawn)
+    include_rain=True,  # Include rainfall in the simulation
+    days_to_irr=7,  # number of days (sim steps) to take between irrigation decisions
+    max_irr=25,  # maximum irrigation depth per event (mm) -  adjust as needed for SC
+    max_irr_season=500,  # maximum irrigation appl for season (mm) - adjust based on typical SC cotton needs
+    irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
+    init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
+    # initial water content (adjust based on typical SC conditions)
+    crop_price=1500.,  # $/TONNE - Example cotton price (adjust to current market price)
+    irrigation_cost=1.2,  # $/HA-MM - Example cost (adjust to local SC costs)
+    fixed_cost=1200,  # Example fixed costs for SC cotton (adjust based on typical costs, include seed, fert, etc)
+    best=np.ones(1000) * -1000,  # current best profit for each year
+    observation_set='default',
+    normalize_obs=True,
+    action_set='smt4',
+    forecast_lead_time=7,  # number of days perfect forecast if using observation set x
+    evaluation_run=False,
+    CO2conc=363.8,
+    simcalyear=1995,
+)
+
+
+class AquaCropEnv(gym.Env):
+    """
+    AquaCrop-OSPy crop environment in openai-gym style.
+
+    Cropping system consists of a single crop on 1 HA of homogenous soil.
+    Each episode consists of 1 season of this system
+
+    Config parameters will specify the type of cropping environment.
+
+    Every `days_to_irr` days, the agent will see an observation of the environment
+
+    The agent will then make an irrigation decision which is passed to the environment
+
+    This process continues until season has finished
+
+    the seasonal profit is calculated and passed to the agent as the reward
+    """
+
+    def __init__(self, config):
+
+        super(AquaCropEnv, self).__init__()
+
+        self.gendf = config["gendf"]
+        self.days_to_irr = config["days_to_irr"]
+        self.eval = config['evaluation_run']
+        self.year1 = config["year1"]
+        self.year2 = config["year2"]
+        self.dayshift = config["dayshift"]
+        self.include_rain = config["include_rain"]
+        self.max_irr = config["max_irr"]
+        self.init_wc = config["init_wc"]
+        self.CROP_PRICE = config["crop_price"]
+        self.IRRIGATION_COST = config["irrigation_cost"]
+        self.FIXED_COST = config["fixed_cost"]
+        self.planting_month = int(config['planting_date'].split('/')[0])
+        self.planting_day = int(config['planting_date'].split('/')[1])
+        self.max_irr_season = config['max_irr_season']
+        self.irr_cap_half_DAP = config['irr_cap_half_DAP']
+        self.name = config["name"]
+        self.best = config["best"] * 1
+        self.total_best = config["best"] * 1
+        self.simcalyear = config["simcalyear"]
+        self.CO2conc = CO2(config["CO2conc"])
+        self.observation_set = config["observation_set"]
+        self.normalize_obs = config["normalize_obs"]
+        self.action_set = config["action_set"]
+        self.forecast_lead_time = config["forecast_lead_time"]
+
+        self.BIOMASS_SHAPING_WEIGHT = 0.01
+        self.IRRIGATION_SHAPING_PENALTY = 0.0001
+
+        # randomly drawn weather year
+
+        if self.eval:
+            self.chosen = self.year1
+        else:
+            self.chosen = np.random.choice([i for i in range(self.year1, self.year2 + 1)])
+
+        # crop and soil choice
+
+        crop = config['crop']
+        cotton_params = {'CGC_CD': 0.10, 'CDC_CD': 0.029, 'CCx': 0.98, 'Kcb': 1.15, 'WP': 12.0, 'HI0': 0.27,
+                         'EmergenceCD': 3, 'SenescenceCD': 100, 'MaturityCD': 160, 'FloweringCD': 42, 'Tbase': 15.6,
+                         "HIstartCD": 64, 'YldFormCD': 95, 'Zmax': 1.8, 'SwitchGDD': 1, 'h1': -0.1, 'h2': -0.25,
+                         'h3_low': -8.0, 'h3_high': -2.0, 'h4': -150.0}
+        if isinstance(crop, str):
+            self.crop = Crop(crop, planting_date=f'{self.planting_month}/{self.planting_day}', **cotton_params),
+        else:
+            assert isinstance(crop, Crop), "crop needs to be 'str' or 'CropClass'"
+            self.crop = crop
+
+        soil = config['soil']
+        if isinstance(soil, str):
+            self.soil = Soil(soil_type=soil)
+        else:
+            assert isinstance(soil, Soil), "soil needs to be 'str' or 'SoilClass'"
+            self.soil = soil
+
+        self.tsteps = 0
+
+        # observation normalization
+
+        self.mean = 0
+        self.std = 1
+
+        # observation and action sets
+
+        if self.observation_set in ['default', ]:
+            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(18,), dtype=np.float32)
+
+        if self.action_set == 'smt4':
+            self.action_space = spaces.Box(low=-1., high=1., shape=(4,), dtype=np.float32)
+
+        elif self.action_set == 'depth':
+            self.action_space = spaces.Box(low=-5., high=self.max_irr + 5., shape=(1,), dtype=np.float32)
+
+        elif self.action_set == 'depth_discreet':
+            self.action_depths = [0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25]
+            self.action_space = spaces.Discrete(len(self.action_depths))
+
+        elif self.action_set == 'binary':
+            self.action_depths = [0, self.max_irr]
+            self.action_space = spaces.Discrete(len(self.action_depths))
+
+    def states(self):
+        return dict(type='float', shape=(self.observation_space.shape[0],))
+
+    def actions(self):
+        return dict(type='float', num_values=self.action_space.shape[0])
+
+    def reset(self, seed=0, options=0):
+        """
+        re-initialize model and return first observation
+        """
+
+        if not self.eval:
+
+            # choose a random training year to simulate
+
+            sim_year = int(np.random.choice(np.arange(self.year1, self.year2 + 1)))
+            self.wdf = self.gendf[self.gendf.simyear == sim_year].drop('simyear', axis=1)
+            self.chosen = sim_year * 1
+
+        else:
+
+            # simulate the specified year in evaluation mode
+
+            self.wdf = self.gendf[self.gendf.simyear == self.year1].drop('simyear', axis=1)
+            self.chosen = self.year1 * 1
+
+        # irrigation cap
+
+        if isinstance(self.max_irr_season, list):
+            if isinstance(self.max_irr_season[0], list):
+                self.chosen_max_irr_season = float(np.random.choice(self.max_irr_season[0]))
+            else:
+                self.chosen_max_irr_season = float(np.random.randint(self.max_irr_season[0], self.max_irr_season[1]))
+        else:
+            self.chosen_max_irr_season = self.max_irr_season * 1.
+
+        # create and initialize model
+
+        month = self.planting_month
+        day = self.planting_day
+
+        self.model = AquaCropModel(f'{self.simcalyear}/{month}/{day}', f'{self.simcalyear}/12/31',
+                                   self.wdf, self.soil, self.crop,
+                                   irrigation_management=IrrigationManagement(irrigation_method=5,
+                                                                              MaxIrr=self.chosen_max_irr_season),
+                                   initial_water_content=self.init_wc, co2_concentration=self.CO2conc)
+        self.model._initialize()
+
+        # remove rainfall from weather if requested
+
+        if not self.include_rain:
+            self.model.weather_df[:, 2] = 0
+
+        # shift the start day of simulation by specified amount
+        # default 1
+
+        if self.dayshift:
+            dayshift = np.random.randint(1, self.dayshift + 1)
+            self.model.run_model(num_steps=dayshift, initialize_model=False)
+
+        # store irrigation events
+        self.irr_sched = []
+
+        return self.get_obs(self.model._init_cond), dict()
+
+    def get_obs(self, InitCond):
+        """
+        package variables from InitCond into a numpy array
+        and return as observation
+        """
+
+        # calculate relative depletion
+        if InitCond.taw > 0:
+            dep = InitCond.depletion / InitCond.taw
+        else:
+            dep = 0
+
+        # calculate mean daily precipitation and ETo from last 7 days
+        start = max(0, self.model._clock_struct.time_step_counter - 7)
+        end = self.model._clock_struct.time_step_counter
+        forecast1 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
+
+        # calculate sum of daily precipitation and ETo for whole season so far
+        start2 = max(0, self.model._clock_struct.time_step_counter - InitCond.dap)
+        forecastsum = self.model.weather_df.values[start2:end, 2:4].sum(axis=0).flatten()
+
+        #  yesterday precipitation and ETo and irr
+        start2 = max(0, self.model._clock_struct.time_step_counter - 1)
+        forecast_lag1 = self.model.weather_df.values[start2:end, 2:4].flatten()
+
+        # calculate mean daily precipitation and ETo for next N days
+        start = self.model._clock_struct.time_step_counter
+        end = start + self.forecast_lead_time
+        forecast2 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
+
+        # state
+
+        # month and day
+        month = (self.model._clock_struct.time_span[self.model._clock_struct.time_step_counter]).month
+        day = (self.model._clock_struct.time_span[self.model._clock_struct.time_step_counter]).day
+
+        # concatenate all weather variables
+
+        if self.observation_set in ['default']:
+            forecast = np.concatenate([forecast1, forecastsum, forecast_lag1]).flatten()
+
+        elif self.observation_set == 'forecast':
+            forecast = np.concatenate([forecast1, forecastsum, forecast_lag1, forecast2, ]).flatten()
+
+        # put growth stage in one-hot format
+
+        gs = np.clip(int(self.model._init_cond.growth_stage) - 1, 0, 4)
+        gs_1h = np.zeros(4)
+        gs_1h[gs] = 1
+
+        # create observation array
+
+        if self.observation_set in ['default', 'forecast']:
+            obs = np.array([
+                               day,
+                               month,
+                               dep,  # root-zone depletion
+                               InitCond.dap,  # days after planting
+                               InitCond.irr_cum,  # irrigation used so far
+                               InitCond.canopy_cover,
+                               InitCond.biomass,
+                               self.chosen_max_irr_season - InitCond.irr_cum,
+                               # InitCond.GrowthStage,
+
+                           ]
+                           + [f for f in forecast]
+                           # +[ir for ir in ir_sched]
+                           + [g for g in gs_1h]
+
+                           , dtype=np.float32).reshape(-1)
+
+
+        else:
+            assert 1 == 2, 'no obs set'
+
+        if self.normalize_obs:
+            return (obs - self.mean) / self.std
+        else:
+            return obs
+
+    def step(self, action):
+        """
+        Take in agents action choice
+
+        apply irrigation depth on following day
+
+        simulate N days until next irrigation decision point
+
+        calculate and return profit at end of season
+
+        """
+
+        # if choosing discrete depths
+
+        if self.action_set in ['depth_discreet']:
+
+            depth = self.action_depths[int(action)]
+
+            self.model._param_struct.IrrMngt.depth = depth
+
+        # if making banry yes/no irrigation decisions
+
+        elif self.action_set in ['binary']:
+
+            if action == 1:
+                depth = self.max_irr  # apply max irr
+            else:
+                depth = 0
+
+            self.model._param_struct.IrrMngt.depth = depth
+
+        # if spefiying depth from continuous range
+
+        elif self.action_set in ['depth']:
+
+            depth = np.clip(action[0], 0, self.max_irr)
+            self.model._param_struct.IrrMngt.depth = depth
+
+        # if deciding on soil-moisture targets
+
+        elif self.action_set == 'smt4':
+
+            new_smt = np.ones(4) * (action + 1) * 50
+
+        start_day = self.model._init_cond.dap
+
+        before_biomass = self.model._init_cond.biomass
+        before_irr = self.model._init_cond.irr_cum
+
+        daily_reward = 0
+
+        for i in range(self.days_to_irr):
+
+            # apply depth next day, and no more events till next decision
+
+            if self.action_set in ['depth_discreet', 'binary', 'depth']:
+                self.irr_sched.append(self.model._param_struct.IrrMngt.depth)
+                self.model.run_model(initialize_model=False)
+                self.model._param_struct.IrrMngt.depth = 0
+
+            # if specifying soil-moisture target,
+            # irrigate if root zone soil moisture content
+            # drops below threshold
+
+            elif self.action_set == 'smt4':
+
+                if self.model._init_cond.TAW > 0:
+                    dep = self.model._init_cond.depletion / self.model._init_cond.taw
+                else:
+                    dep = 0
+
+                gs = int(self.model._init_cond.growth_stage) - 1
+                if gs < 0 or gs > 3:
+                    depth = 0
+                else:
+                    if 1 - dep < (new_smt[gs]) / 100:
+                        depth = np.clip(self.model._init_cond.depletion, 0, self.max_irr)
+                    else:
+                        depth = 0
+
+                self.model._param_struct.IrrMngt.depth = depth
+                self.irr_sched.append(self.model._param_struct.IrrMngt.depth)
+
+                self.model.run_model(initialize_model=False)
+
+            # termination conditions
+
+            if self.model._clock_struct.model_is_finished is True:
+                break
+
+            now_day = self.model._init_cond.dap
+            if (now_day > 0) and (now_day < start_day):
+                # end of season
+                break
+
+            after_biomass = self.model._init_cond.biomass
+            after_irr = self.model._init_cond.irr_cum
+
+            biomass_change = max(0, after_biomass)
+            irr_change = max(0, after_irr - before_irr)
+
+            daily_reward += (
+                        self.BIOMASS_SHAPING_WEIGHT * biomass_change - self.IRRIGATION_SHAPING_PENALTY * irr_change)
+
+        done = self.model._clock_struct.model_is_finished
+
+        reward = 0  # daily_reward
+
+        next_obs = self.get_obs(self.model._init_cond)
+
+        if done:
+
+            self.tsteps += 1
+
+            # calculate profit
+            end_reward = (self.CROP_PRICE * self.model._outputs.final_stats['Dry yield (tonne/ha)'].mean()
+                          - self.IRRIGATION_COST * self.model._outputs.final_stats['Seasonal irrigation (mm)'].mean()
+                          - self.FIXED_COST)
+
+            # keep track of best rewards in each season
+            rew = end_reward - self.best[self.chosen - 1]
+            if rew > 0:
+                self.best[self.chosen - 1] = end_reward
+            if self.tsteps % 100 == 0:
+                self.total_best = self.best * 1
+                # print(self.chosen,self.tsteps,self.best[:self.year2].mean())
+
+            # scale reward
+            if self.eval:
+                reward = end_reward * 1000
+            else:
+                reward = end_reward
+
+        return next_obs, reward / 1000, done, done, dict()
+
+    def get_mean_std(self, num_reps):
+        """
+        Function to get the mean and std of observations in an environment
+
+        *Arguments:*
+
+        `env`: `Env` : chosen environment
+        `num_reps`: `int` : number of repetitions
+
+        *Returns:*
+
+        `mean`: `float` : mean of observations
+        `std`: `float` : std of observations
+
+        """
+        self.mean = 0
+        self.std = 1
+        obs = []
+        for i in range(num_reps):
+            self.reset()
+
+            d = False
+            while not d:
+                ob, r, d, _ = self.step(np.random.choice([0, 1], p=[0.9, 0.1]))
+                # ob,r,d,_=self.step(-0.5)
+                # ob,r,d,_=self.step(np.random.choice([-1.,0.],p=[0.9,0.1]))
+                obs.append(ob)
+
+        obs = np.vstack(obs)
+
+        mean = obs.mean(axis=0)
+
+        std = obs.std(axis=0)
+        std[std == 0] = 1
+
+        self.mean = mean
+        self.std = std

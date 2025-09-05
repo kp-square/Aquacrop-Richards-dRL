@@ -6,7 +6,6 @@ import random
 import os
 import sys
 
-sys.path.insert(0, os.path.abspath(".."))
 
 from aquacrop.aquacrop import AquaCropModel, Soil, Crop, InitialWaterContent
 # from aquacrop.aquacrop.utils import prepare_weather, get_filepath
@@ -16,8 +15,8 @@ from aquacrop.aquacrop.entities.co2 import CO2
 south_carolina_cotton_config = dict(
     name='south_carolina_cotton',
     gendf=None,  # generated and processed weather dataframe
-    year1=1,  # lower bound on train years
-    year2=70,  # upper bound on train years
+    year1=2018,  # lower bound on train years
+    year2=2022,  # upper bound on train years
     crop='Cotton',  # crop type (str or CropClass)
     planting_date='04/15',  # Typical South Carolina cotton planting date (adjust as needed)
     soil='SandyLoam',  # Common soil type for cotton in SC (adjust to specific region if needed)
@@ -35,11 +34,12 @@ south_carolina_cotton_config = dict(
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
     normalize_obs=True,
-    action_set='smt4',
+    action_set='binary',
     forecast_lead_time=7,  # number of days perfect forecast if using observation set x
     evaluation_run=False,
     CO2conc=363.8,
-    simcalyear=1995,
+    simcalyear=2018,
+    simstartyear=2018
 )
 
 
@@ -84,6 +84,7 @@ class AquaCropEnv(gym.Env):
         self.name = config["name"]
         self.best = config["best"] * 1
         self.total_best = config["best"] * 1
+        self.sim_start_year = config["simstartyear"]
         self.simcalyear = config["simcalyear"]
         self.CO2conc = CO2(config["CO2conc"])
         self.observation_set = config["observation_set"]
@@ -109,7 +110,7 @@ class AquaCropEnv(gym.Env):
                          "HIstartCD": 64, 'YldFormCD': 95, 'Zmax': 1.8, 'SwitchGDD': 1, 'h1': -0.1, 'h2': -0.25,
                          'h3_low': -8.0, 'h3_high': -2.0, 'h4': -150.0}
         if isinstance(crop, str):
-            self.crop = Crop(crop, planting_date=f'{self.planting_month}/{self.planting_day}', **cotton_params),
+            self.crop = Crop(crop, planting_date=f'{self.planting_month}/{self.planting_day}', **cotton_params)
         else:
             assert isinstance(crop, Crop), "crop needs to be 'str' or 'CropClass'"
             self.crop = crop
@@ -161,17 +162,22 @@ class AquaCropEnv(gym.Env):
         if not self.eval:
 
             # choose a random training year to simulate
+            self.wdf = self.gendf
 
-            sim_year = int(np.random.choice(np.arange(self.year1, self.year2 + 1)))
-            self.wdf = self.gendf[self.gendf.simyear == sim_year].drop('simyear', axis=1)
-            self.chosen = sim_year * 1
+            sim_year = 2019#int(np.random.choice(np.arange(self.year1, self.year2 + 1)))
+            self.simcalyear = sim_year
+            self.chosen = self.simcalyear
+            # self.wdf = self.gendf[self.gendf.Date.year == sim_year]
+            # self.wdf = self.gendf[self.gendf.simyear == sim_year].drop('year', axis=1)
+            # self.chosen = sim_year * 1
 
         else:
 
             # simulate the specified year in evaluation mode
 
-            self.wdf = self.gendf[self.gendf.simyear == self.year1].drop('simyear', axis=1)
+            self.wdf = self.gendf#[self.gendf.simyear == self.year1].drop('year', axis=1)
             self.chosen = self.year1 * 1
+            self.simcalyear = self.chosen
 
         # irrigation cap
 
@@ -312,7 +318,7 @@ class AquaCropEnv(gym.Env):
 
             self.model._param_struct.IrrMngt.depth = depth
 
-        # if making banry yes/no irrigation decisions
+        # if making binary yes/no irrigation decisions
 
         elif self.action_set in ['binary']:
 
@@ -358,7 +364,7 @@ class AquaCropEnv(gym.Env):
 
             elif self.action_set == 'smt4':
 
-                if self.model._init_cond.TAW > 0:
+                if self.model._init_cond.taw > 0:
                     dep = self.model._init_cond.depletion / self.model._init_cond.taw
                 else:
                     dep = 0
@@ -393,8 +399,8 @@ class AquaCropEnv(gym.Env):
             biomass_change = max(0, after_biomass)
             irr_change = max(0, after_irr - before_irr)
 
-            daily_reward += (
-                        self.BIOMASS_SHAPING_WEIGHT * biomass_change - self.IRRIGATION_SHAPING_PENALTY * irr_change)
+            # daily_reward += (
+            #             self.BIOMASS_SHAPING_WEIGHT * biomass_change - self.IRRIGATION_SHAPING_PENALTY * irr_change)
 
         done = self.model._clock_struct.model_is_finished
 
@@ -412,9 +418,9 @@ class AquaCropEnv(gym.Env):
                           - self.FIXED_COST)
 
             # keep track of best rewards in each season
-            rew = end_reward - self.best[self.chosen - 1]
+            rew = end_reward - self.best[self.chosen - self.sim_start_year]
             if rew > 0:
-                self.best[self.chosen - 1] = end_reward
+                self.best[self.chosen - self.sim_start_year] = end_reward
             if self.tsteps % 100 == 0:
                 self.total_best = self.best * 1
                 # print(self.chosen,self.tsteps,self.best[:self.year2].mean())

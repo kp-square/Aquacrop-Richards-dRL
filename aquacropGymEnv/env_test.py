@@ -3,6 +3,7 @@ import pandas as pd
 from datetime import datetime, timedelta
 from aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
+import time
 
 # Import the environment (assuming the code is saved as aquacrop_env.py)
 # from aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -35,15 +36,19 @@ def generate_mock_weather_data(years=70, start_year=1995):
 
 def test_aquacrop_environment():
     """Test the AquaCrop environment with basic functionality"""
-
+    use_richards = False
     print("Generating mock weather data...")
-    weather_file_path = get_filepath('georgia_climate_daily.txt')
-    weather_df = prepare_weather(weather_file_path)
+    if use_richards:
+        weather_file_path = get_filepath('georgia_climate_hourly_rh.txt')
+    else:
+        weather_file_path = get_filepath('georgia_climate_daily.txt')
+    weather_df = prepare_weather(weather_file_path, hourly=use_richards)
     #weather_df = generate_mock_weather_data()
 
     print("Setting up environment configuration...")
     config = south_carolina_cotton_config.copy()
     config['gendf'] = weather_df
+    config['use_richards'] = use_richards
 
     print("Creating AquaCrop environment...")
     env = AquaCropEnv(config)
@@ -61,7 +66,7 @@ def test_aquacrop_environment():
     total_reward = 0
     steps = 0
     max_steps = 50  # Limit steps to avoid long runs
-
+    start_time = time.time()
     while steps < max_steps:
         # Sample random action
         if env.action_set == 'smt4':
@@ -69,7 +74,7 @@ def test_aquacrop_environment():
         elif env.action_set == 'depth_discreet':
             action = env.action_space.sample()  # Random discrete action
         elif env.action_set == 'binary':
-            action = 1 # env.action_space.sample()  # Random binary action
+            action = 0 # env.action_space.sample()  # Random binary action
         else:
             action = env.action_space.sample()
 
@@ -86,7 +91,7 @@ def test_aquacrop_environment():
         if terminated or truncated:
             print("Episode finished!")
             break
-
+    total_time = time.time() - start_time
     print(f"\nEpisode completed in {steps} steps")
     print(f"Total reward: {total_reward:.4f}")
 

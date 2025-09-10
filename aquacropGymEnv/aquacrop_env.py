@@ -7,10 +7,12 @@ import os
 import sys
 
 
-from aquacrop.aquacrop import AquaCropModel, Soil, Crop, InitialWaterContent
+from aquacrop.aquacrop import AquaCropModel, SoilGeorgia, Crop, InitialWaterContent
 # from aquacrop.aquacrop.utils import prepare_weather, get_filepath
 from aquacrop.aquacrop.entities.irrigationManagement import IrrigationManagement
 from aquacrop.aquacrop.entities.co2 import CO2
+from aquacrop.aquacrop.utils.custom_exceptions import InvalidTexture
+#from aquacrop.simulation_script import get_crop_params, discretize_soil_texture, define_soil
 
 south_carolina_cotton_config = dict(
     name='south_carolina_cotton',
@@ -39,9 +41,91 @@ south_carolina_cotton_config = dict(
     evaluation_run=False,
     CO2conc=363.8,
     simcalyear=2018,
-    simstartyear=2018
+    simstartyear=2018,
+    use_richards=True,
+    soil_texture={'soil_types':['SandyLoam'], 'depths':[3.0], 'sand':[75], 'silt':[10], 'clay':[15]}
 )
 
+
+def get_crop_params(crop_type):
+    # source: https://open.clemson.edu/cgi/viewcontent.cgi?article=2297&context=all_theses
+    cotton_params = {'CGC_CD': 0.10, 'CDC_CD': 0.029, 'CCx': 0.98, 'Kcb': 1.15, 'HI0': 0.33, 'WP': 12.9,
+                     'EmergenceCD': 3, 'SenescenceCD': 100, 'MaturityCD': 160, 'FloweringCD': 42, 'Tbase': 15.6,
+                     "HIstartCD": 64, 'YldFormCD': 95, 'Zmax': 1.8, 'SwitchGDD': 1, 'h1': -0.1, 'h2': -0.25,
+                     'h3_low': -8.0, 'h3_high': -2.0, 'h4': -150.0}
+    # I may need to test for corn later
+    # source: https://extension.missouri.edu/media/wysiwyg/Extensiondata/CountyPages/Scott/Irrigation/Estimated-Water-Use-Corn-Georgia.pdf
+    # source: https://www.sciencedirect.com/science/article/pii/S0378377418317128?casa_token=3li4XZy-0EIAAAAA:sz1Z1SeThgCzLiVUpZ6JqB0Le_b9ipfAZsexuLDjgHRmyLZi9jzQUP-HvFvriLw1TZioBxnjHA
+    corn_params = {'CCx': 0.94, 'Zmax': 1.6, 'CGC_CD': 0.137, 'Kcb': 1.05, 'HI0': 0.58, 'WP': 33.7,
+                   'EmergenceCD': 7, 'MaxRootingCD': 79, 'SenescenceCD': 105, 'Tbase': 10, 'MaturityCD': 122,
+                   'FloweringCD': 15, "HIstartCD": 80, 'YldFormCD': 35, 'SwitchGDD': 1}
+
+    params = {'cotton': cotton_params, 'corn': corn_params}
+    return params[crop_type.lower()]
+
+
+def define_soil(soil_types, dzz, sand, clay, silt):
+    soil = SoilGeorgia(soil_type='custom', dz=dzz)
+    first_layer = True
+    for i, typ in enumerate(soil_types):
+        try:
+            soil.addSoilLayerRosetta(typ, dzz[i], sand[i], clay[i], silt[i], first_layer)
+            first_layer = False
+        except InvalidTexture as e:
+            return None, None
+    return soil
+
+def discretize_soil_texture(soil_types, depths, sand, silt, clay, use_richards):
+    dz = []
+    soil_types_d = []
+    sand_d, silt_d, clay_d = [], [], []
+    prev = 0.0
+    assert(len(soil_types) == len(depths) == len(sand) == len(silt) == len(clay))
+    for i, typ in enumerate(soil_types):
+        depth = round(depths[i], 2)
+        prev_depth = prev  # Start from where previous layer ended
+        # for normal aquacrop
+        levels = [0.1, 0.1, 0.2]
+        # when using richards equation
+        if use_richards:
+            levels = [0.02, 0.05, 0.10]
+        while prev_depth < depth:
+            # Determine compartment size based on current cumulative depth
+            if sum(dz) < 0.2:  # First 20 cm: levels[0] m compartments
+                compartment_size = levels[0]
+            elif sum(dz) < 1.0:  # Next 80 cm (up to 1 m): levels[1] m compartments
+                compartment_size = levels[1]
+            else:  # Rest: levels[2] m compartments
+                compartment_size = levels[2]
+
+            # Calculate next depth
+            next_depth = prev_depth + compartment_size
+
+            # Handle the last compartment if remaining depth is small
+            if depth - prev_depth < 1.5 * compartment_size:
+                next_depth = depth
+
+
+            soil_types_d.append(typ)
+
+            dz.append(round(next_depth - prev_depth, 2))
+
+            sand_d.append(sand[i])
+            clay_d.append(clay[i])
+            silt_d.append(silt[i])
+            prev_depth = next_depth
+
+        prev = depth
+
+    # Make at least 40 layers of soil, extend the last layer
+    while sum(dz) < 3.0:
+        dz.append(0.20)
+        soil_types_d.append(soil_types_d[-1])
+        sand_d.append(sand_d[-1])
+        clay_d.append(clay_d[-1])
+        silt_d.append(silt_d[-1])
+
+    return soil_types_d, dz, sand_d, clay_d, silt_d
 
 class AquaCropEnv(gym.Env):
     """
@@ -94,6 +178,8 @@ class AquaCropEnv(gym.Env):
 
         self.BIOMASS_SHAPING_WEIGHT = 0.01
         self.IRRIGATION_SHAPING_PENALTY = 0.0001
+        self.use_richards = config["use_richards"]
+        self.soil_texture = config["soil_texture"]
 
         # randomly drawn weather year
 
@@ -105,22 +191,24 @@ class AquaCropEnv(gym.Env):
         # crop and soil choice
 
         crop = config['crop']
-        cotton_params = {'CGC_CD': 0.10, 'CDC_CD': 0.029, 'CCx': 0.98, 'Kcb': 1.15, 'WP': 12.0, 'HI0': 0.27,
-                         'EmergenceCD': 3, 'SenescenceCD': 100, 'MaturityCD': 160, 'FloweringCD': 42, 'Tbase': 15.6,
-                         "HIstartCD": 64, 'YldFormCD': 95, 'Zmax': 1.8, 'SwitchGDD': 1, 'h1': -0.1, 'h2': -0.25,
-                         'h3_low': -8.0, 'h3_high': -2.0, 'h4': -150.0}
+
+
         if isinstance(crop, str):
-            self.crop = Crop(crop, planting_date=f'{self.planting_month}/{self.planting_day}', **cotton_params)
+            crop_params = get_crop_params(crop)
+            self.crop = Crop(crop, planting_date=f'{self.planting_month}/{self.planting_day}', **crop_params)
         else:
             assert isinstance(crop, Crop), "crop needs to be 'str' or 'CropClass'"
             self.crop = crop
 
-        soil = config['soil']
-        if isinstance(soil, str):
-            self.soil = Soil(soil_type=soil)
-        else:
-            assert isinstance(soil, Soil), "soil needs to be 'str' or 'SoilClass'"
-            self.soil = soil
+        soil_types_d, dz, sand_d, clay_d, silt_d = discretize_soil_texture(self.soil_texture['soil_types'], self.soil_texture['depths'], self.soil_texture['sand'], self.soil_texture['silt'], self.soil_texture['clay'], self.use_richards)
+        soil = define_soil(soil_types_d, dz, sand_d, clay_d, silt_d)
+        self.soil = soil
+        # soil = config['soil']
+        # if isinstance(soil, str):
+        #     self.soil = Soil(soil_type=soil)
+        # else:
+        #     assert isinstance(soil, Soil), "soil needs to be 'str' or 'SoilClass'"
+        #     self.soil = soil
 
         self.tsteps = 0
 
@@ -198,7 +286,13 @@ class AquaCropEnv(gym.Env):
                                    self.wdf, self.soil, self.crop,
                                    irrigation_management=IrrigationManagement(irrigation_method=5,
                                                                               MaxIrr=self.chosen_max_irr_season),
-                                   initial_water_content=self.init_wc, co2_concentration=self.CO2conc)
+                                   initial_water_content=InitialWaterContent(value=['FC'] * self.soil.nComp, method="Layer",
+                                                                             depth_layer=self.soil.profile.Layer),
+                                   # initial_water_content=self.init_wc,
+                                   co2_concentration=self.CO2conc,
+                                   use_richards=self.use_richards,
+                                   step_size='h' if self.use_richards else 'D'
+                                   )
         self.model._initialize()
 
         # remove rainfall from weather if requested

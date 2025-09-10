@@ -36,7 +36,7 @@ def generate_mock_weather_data(years=70, start_year=1995):
 
 def test_aquacrop_environment():
     """Test the AquaCrop environment with basic functionality"""
-    use_richards = False
+    use_richards = True
     print("Generating mock weather data...")
     if use_richards:
         weather_file_path = get_filepath('georgia_climate_hourly_rh.txt')
@@ -92,6 +92,7 @@ def test_aquacrop_environment():
             print("Episode finished!")
             break
     total_time = time.time() - start_time
+    print(f"Total time taken: {total_time} secs.")
     print(f"\nEpisode completed in {steps} steps")
     print(f"Total reward: {total_reward:.4f}")
 

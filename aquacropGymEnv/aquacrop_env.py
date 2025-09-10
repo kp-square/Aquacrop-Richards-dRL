@@ -525,7 +525,7 @@ class AquaCropEnv(gym.Env):
             else:
                 reward = end_reward
 
-        return next_obs, reward / 1000, done, done, dict()
+        return next_obs, reward / 1000, done, dict()
 
     def get_mean_std(self, num_reps):
         """

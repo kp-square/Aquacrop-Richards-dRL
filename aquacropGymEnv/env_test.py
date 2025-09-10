@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
-from aquacrop_env import AquaCropEnv, south_carolina_cotton_config
+from .aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
 import time
 
@@ -81,14 +81,14 @@ def test_aquacrop_environment():
         print(f"Step {steps + 1}, Action: {action}")
 
         # Take step
-        obs, reward, terminated, truncated, info = env.step(action)
+        obs, reward, terminated, info = env.step(action)
         total_reward += reward
         steps += 1
 
         print(f"  Reward: {reward:.4f}, Total reward: {total_reward:.4f}")
-        print(f"  Terminated: {terminated}, Truncated: {truncated}")
+        print(f"  Terminated: {terminated}")
 
-        if terminated or truncated:
+        if terminated:
             print("Episode finished!")
             break
     total_time = time.time() - start_time

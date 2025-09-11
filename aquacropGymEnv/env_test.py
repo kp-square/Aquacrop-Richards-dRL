@@ -36,12 +36,12 @@ def generate_mock_weather_data(years=70, start_year=1995):
 
 def test_aquacrop_environment():
     """Test the AquaCrop environment with basic functionality"""
-    use_richards = True
+    use_richards = False
     print("Generating mock weather data...")
     if use_richards:
-        weather_file_path = get_filepath('georgia_climate_hourly_rh.txt')
+        weather_file_path = get_filepath('all_georgia_climate_hourly_rh.txt')
     else:
-        weather_file_path = get_filepath('georgia_climate_daily.txt')
+        weather_file_path = get_filepath('all_georgia_climate_daily.txt')
     weather_df = prepare_weather(weather_file_path, hourly=use_richards)
     #weather_df = generate_mock_weather_data()
 
@@ -74,14 +74,14 @@ def test_aquacrop_environment():
         elif env.action_set == 'depth_discreet':
             action = env.action_space.sample()  # Random discrete action
         elif env.action_set == 'binary':
-            action = 0 # env.action_space.sample()  # Random binary action
+            action = env.action_space.sample()  # Random binary action
         else:
             action = env.action_space.sample()
 
         print(f"Step {steps + 1}, Action: {action}")
 
         # Take step
-        obs, reward, terminated, info = env.step(action)
+        obs, reward, terminated, truncated, info = env.step(action)
         total_reward += reward
         steps += 1
 

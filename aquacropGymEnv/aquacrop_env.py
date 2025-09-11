@@ -17,8 +17,9 @@ from aquacrop.aquacrop.utils.custom_exceptions import InvalidTexture
 south_carolina_cotton_config = dict(
     name='south_carolina_cotton',
     gendf=None,  # generated and processed weather dataframe
-    year1=2018,  # lower bound on train years
-    year2=2022,  # upper bound on train years
+    year1=2003,  # lower bound on train years
+    year2=2018,  # upper bound on train years
+    max_year=2023, # latest year
     crop='Cotton',  # crop type (str or CropClass)
     planting_date='04/15',  # Typical South Carolina cotton planting date (adjust as needed)
     soil='SandyLoam',  # Common soil type for cotton in SC (adjust to specific region if needed)
@@ -30,18 +31,18 @@ south_carolina_cotton_config = dict(
     irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
-    crop_price=1500.,  # $/TONNE - Example cotton price (adjust to current market price)
-    irrigation_cost=1.2,  # $/HA-MM - Example cost (adjust to local SC costs)
-    fixed_cost=1200,  # Example fixed costs for SC cotton (adjust based on typical costs, include seed, fert, etc)
+    crop_price=1500.,  # $/ton - Example cotton price (adjust to current market price)
+    irrigation_cost=1.2,  # $/ha-mm - Example cost (adjust to local SC costs)
+    fixed_cost=1320,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
-    observation_set='default',
-    normalize_obs=True,
+    observation_set='default', # it can be set to forecast to take the future weather also into consideration
+    normalize_obs= False, # It doesn't make to normalize the observations
     action_set='binary',
     forecast_lead_time=7,  # number of days perfect forecast if using observation set x
     evaluation_run=False,
-    CO2conc=363.8,
+    CO2conc=400, # Georgia CO2 concentration
     simcalyear=2018,
-    simstartyear=2018,
+    simstartyear=2003,
     use_richards=True,
     soil_texture={'soil_types':['SandyLoam'], 'depths':[3.0], 'sand':[75], 'silt':[10], 'clay':[15]}
 )
@@ -154,6 +155,7 @@ class AquaCropEnv(gym.Env):
         self.eval = config['evaluation_run']
         self.year1 = config["year1"]
         self.year2 = config["year2"]
+        self.max_year = config["max_year"]
         self.dayshift = config["dayshift"]
         self.include_rain = config["include_rain"]
         self.max_irr = config["max_irr"]
@@ -246,25 +248,19 @@ class AquaCropEnv(gym.Env):
         """
         re-initialize model and return first observation
         """
+        self.wdf = self.gendf
 
         if not self.eval:
-
             # choose a random training year to simulate
-            self.wdf = self.gendf
-
-            sim_year = 2019#int(np.random.choice(np.arange(self.year1, self.year2 + 1)))
-            self.simcalyear = sim_year
+            self.simcalyear = int(np.random.choice(np.arange(self.year1, self.year2 + 1)))
             self.chosen = self.simcalyear
             # self.wdf = self.gendf[self.gendf.Date.year == sim_year]
             # self.wdf = self.gendf[self.gendf.simyear == sim_year].drop('year', axis=1)
             # self.chosen = sim_year * 1
 
         else:
-
             # simulate the specified year in evaluation mode
-
-            self.wdf = self.gendf#[self.gendf.simyear == self.year1].drop('year', axis=1)
-            self.chosen = self.year1 * 1
+            self.chosen = self.year2 + 1
             self.simcalyear = self.chosen
 
         # irrigation cap
@@ -325,22 +321,45 @@ class AquaCropEnv(gym.Env):
             dep = 0
 
         # calculate mean daily precipitation and ETo from last 7 days
-        start = max(0, self.model._clock_struct.time_step_counter - 7)
-        end = self.model._clock_struct.time_step_counter
-        forecast1 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
+        if self.use_richards:
+            past_days = min(7, self.model._clock_struct.time_step_counter)
+            start = max(0, (self.model._clock_struct.time_step_counter - past_days)*24)
+            end = self.model._clock_struct.time_step_counter * 24
+            forecast1_ = [sum(part) for part in np.split(self.model.weather_df.values[start:end, 1:3], past_days)]
+            forecast1 = np.mean(forecast1_, axis=0).flatten()
+            #forecast1 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
 
-        # calculate sum of daily precipitation and ETo for whole season so far
-        start2 = max(0, self.model._clock_struct.time_step_counter - InitCond.dap)
-        forecastsum = self.model.weather_df.values[start2:end, 2:4].sum(axis=0).flatten()
+            # calculate sum of daily precipitation and ETo for whole season so far
+            start2 = max(0, (self.model._clock_struct.time_step_counter - InitCond.dap)*24)
+            forecastsum = self.model.weather_df.values[start2:end, 1:3].sum(axis=0).flatten()
 
-        #  yesterday precipitation and ETo and irr
-        start2 = max(0, self.model._clock_struct.time_step_counter - 1)
-        forecast_lag1 = self.model.weather_df.values[start2:end, 2:4].flatten()
+            #  yesterday precipitation and ETo and irr
+            start2 = max(0, (self.model._clock_struct.time_step_counter - 1)*24)
+            forecast_lag1 = self.model.weather_df.values[start2:end, 1:3].sum(axis=0).flatten()
 
-        # calculate mean daily precipitation and ETo for next N days
-        start = self.model._clock_struct.time_step_counter
-        end = start + self.forecast_lead_time
-        forecast2 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
+            # calculate mean daily precipitation and ETo for next N days
+            start = self.model._clock_struct.time_step_counter*24
+            end = start + self.forecast_lead_time * 24
+            forecast2_ = [sum(part) for part in np.split(self.model.weather_df.values[start:end, 1:3], self.forecast_lead_time)]
+            forecast2 = np.mean(forecast2_, axis=0).flatten()
+
+        else:
+            start = max(0, self.model._clock_struct.time_step_counter - 7)
+            end = self.model._clock_struct.time_step_counter
+            forecast1 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
+
+            # calculate sum of daily precipitation and ETo for whole season so far
+            start2 = max(0, self.model._clock_struct.time_step_counter - InitCond.dap)
+            forecastsum = self.model.weather_df.values[start2:end, 2:4].sum(axis=0).flatten()
+
+            #  yesterday precipitation and ETo and irr
+            start2 = max(0, self.model._clock_struct.time_step_counter - 1)
+            forecast_lag1 = self.model.weather_df.values[start2:end, 2:4].flatten()
+
+            # calculate mean daily precipitation and ETo for next N days
+            start = self.model._clock_struct.time_step_counter
+            end = start + self.forecast_lead_time
+            forecast2 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
 
         # state
 
@@ -400,12 +419,12 @@ class AquaCropEnv(gym.Env):
 
         simulate N days until next irrigation decision point
 
-        calculate and return profit at end of season
+        calculate and return profit at end of season in terms of thousands
 
         """
 
         # if choosing discrete depths
-
+        terminated, truncated = False, False
         if self.action_set in ['depth_discreet']:
 
             depth = self.action_depths[int(action)]
@@ -503,7 +522,7 @@ class AquaCropEnv(gym.Env):
         next_obs = self.get_obs(self.model._init_cond)
 
         if done:
-
+            terminated = True
             self.tsteps += 1
 
             # calculate profit
@@ -525,7 +544,7 @@ class AquaCropEnv(gym.Env):
             else:
                 reward = end_reward
 
-        return next_obs, reward / 1000, done, dict()
+        return next_obs, reward / 1000, terminated, truncated, dict()
 
     def get_mean_std(self, num_reps):
         """
@@ -548,9 +567,10 @@ class AquaCropEnv(gym.Env):
         for i in range(num_reps):
             self.reset()
 
-            d = False
-            while not d:
-                ob, r, d, _ = self.step(np.random.choice([0, 1], p=[0.9, 0.1]))
+            terminated = False
+            truncated = False
+            while not terminated or truncated:
+                ob, r, terminated, truncated, _ = self.step(np.random.choice([0, 1], p=[0.9, 0.1]))
                 # ob,r,d,_=self.step(-0.5)
                 # ob,r,d,_=self.step(np.random.choice([-1.,0.],p=[0.9,0.1]))
                 obs.append(ob)

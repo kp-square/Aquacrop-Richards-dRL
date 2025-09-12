@@ -4,6 +4,7 @@ import numpy as np
 from torch.optim import Adam
 from torch.distributions import MultivariateNormal
 import torch
+import random
 
 
 class PPO:
@@ -41,12 +42,13 @@ class PPO:
         batch_log_probs = []
         batch_rewards = []
         batch_lengths = []
-
+        without_replacement = list(range(self.episodes_per_batch))
+        random.shuffle(without_replacement)
         ep_rewards = []
         batch_ep_t = 0
         while batch_ep_t < self.episodes_per_batch:
             ep_rewards = []
-            obs, _ = self.env.reset()
+            obs, _ = self.env.reset(options = without_replacement[batch_ep_t])
             done = False
 
             for ep_t in range(self.max_time_steps_per_episode):

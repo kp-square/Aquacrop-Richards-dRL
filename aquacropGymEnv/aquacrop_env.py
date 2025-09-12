@@ -244,19 +244,19 @@ class AquaCropEnv(gym.Env):
     def actions(self):
         return dict(type='float', num_values=self.action_space.shape[0])
 
-    def reset(self, seed=0, options=0):
+    def reset(self, seed=0, options=None):
         """
         re-initialize model and return first observation
         """
         self.wdf = self.gendf
 
         if not self.eval:
-            # choose a random training year to simulate
-            self.simcalyear = int(np.random.choice(np.arange(self.year1, self.year2 + 1)))
+            if options is not None:
+                self.simcalyear = self.year1 + options
+            else:
+                self.simcalyear = int(np.random.choice(np.arange(self.year1, self.year2 + 1)))
             self.chosen = self.simcalyear
-            # self.wdf = self.gendf[self.gendf.Date.year == sim_year]
-            # self.wdf = self.gendf[self.gendf.simyear == sim_year].drop('year', axis=1)
-            # self.chosen = sim_year * 1
+
 
         else:
             # simulate the specified year in evaluation mode

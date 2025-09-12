@@ -6,3 +6,5 @@ dataset/
 results/
 .ipynb_checkpoints/
 __pycache__/
+*.pth
+*.png

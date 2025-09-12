@@ -43,14 +43,14 @@ class PPO:
         batch_lengths = []
 
         ep_rewards = []
-        t = 0
-        while t < self.time_steps_per_batch:
+        batch_ep_t = 0
+        while batch_ep_t < self.episodes_per_batch:
             ep_rewards = []
             obs, _ = self.env.reset()
             done = False
 
             for ep_t in range(self.max_time_steps_per_episode):
-                t += 1
+
                 batch_obs.append(obs)
                 action, log_probs = self.get_action(obs)
                 obs, rewards, terminated, truncated, _ = self.env.step(action)
@@ -64,10 +64,11 @@ class PPO:
 
             batch_lengths.append(ep_t + 1)
             batch_rewards.append(ep_rewards)
+            batch_ep_t += 1
 
-        batch_obs = torch.tensor(batch_obs)
-        batch_acts = torch.tensor(batch_acts)
-        batch_log_probs = torch.tensor(batch_log_probs)
+        batch_obs = torch.from_numpy(np.array(batch_obs, dtype=np.float32))
+        batch_acts = torch.from_numpy(np.array(batch_acts, dtype=np.float32))
+        batch_log_probs = torch.from_numpy(np.array(batch_log_probs, dtype=np.float32))
         batch_rewards_to_go = self.compute_rewards_to_go(batch_rewards)
 
         self.logger['batch_rewards'] = batch_rewards
@@ -84,7 +85,7 @@ class PPO:
                 discounted_reward = reward + discounted_reward * self.gamma
                 batch_rewards_to_go.insert(0, discounted_reward)
 
-        batch_rewards_to_go = torch.tensor(batch_rewards_to_go)
+        batch_rewards_to_go = torch.from_numpy(np.array(batch_rewards_to_go, dtype=np.float32))
         return batch_rewards_to_go
 
     def get_action(self, obs):
@@ -106,7 +107,7 @@ class PPO:
     def learn(self, total_time_steps):
 
         print(f"Learning... Running {self.max_time_steps_per_episode} time steps per episode, ", end='')
-        print(f"{self.time_steps_per_batch} time steps per batch for a total of {total_time_steps} time steps")
+        print(f"{self.episodes_per_batch} episodes per batch for a total of {total_time_steps} time steps")
 
         time_steps_so_far = 0
         iterations_so_far = 0
@@ -136,7 +137,7 @@ class PPO:
                 surr2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * advantages
 
                 actor_loss = (-torch.min(surr1, surr2)).mean()
-                critic_loss = torch.nn.MSELoss(critic_values, batch_rewards_to_go)
+                critic_loss = torch.nn.MSELoss()(critic_values, batch_rewards_to_go)
 
                 self.actor_optim.zero_grad()
                 actor_loss.backward(retain_graph=True)
@@ -155,7 +156,7 @@ class PPO:
                 torch.save(self.critic.state_dict(), './ppo_critic.pth')
 
     def _init_hyperparameters(self, hyperparameters):
-        self.time_steps_per_batch = 75
+        self.episodes_per_batch = 5
         self.max_time_steps_per_episode = 25
         self.n_updates_per_iteration = 5
         self.lr = 0.005
@@ -169,7 +170,7 @@ class PPO:
             exec('self.' + param + ' = ' + str(val))
 
         if self.seed is not None:
-            assert (type(self.seed) == int)
+            assert (type(self.seed) is int)
 
             torch.manual_seed(self.seed)
             np.random.seed(self.seed)
@@ -184,26 +185,29 @@ class PPO:
         t_so_far = self.logger['time_steps_so_far']
         i_so_far = self.logger['iterations_so_far']
         avg_ep_lens = np.mean(self.logger['batch_lengths'])
-        avg_ep_rews = np.mean([np.sum(ep_rews) for ep_rews in self.logger['batch_rewards']])
+        avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
         avg_actor_loss = np.mean([losses.float().mean() for losses in self.logger['actor_losses']])
 
         # Round decimal places for more aesthetic logging messages
         avg_ep_lens = str(round(avg_ep_lens, 2))
-        avg_ep_rews = str(round(avg_ep_rews, 2))
+        avg_ep_rewards = str(round(avg_ep_rewards, 2))
         avg_actor_loss = str(round(avg_actor_loss, 5))
 
+        log_file = open(f"{self.seed}_training_log.txt", "a")
         # Print logging statements
-        print(flush=True)
-        print(f"-------------------- Iteration #{i_so_far} --------------------", flush=True)
-        print(f"Average Episodic Length: {avg_ep_lens}", flush=True)
-        print(f"Average Episodic Return: {avg_ep_rews}", flush=True)
-        print(f"Average Loss: {avg_actor_loss}", flush=True)
-        print(f"Timesteps So Far: {t_so_far}", flush=True)
-        print(f"Iteration took: {delta_t} secs", flush=True)
-        print(f"------------------------------------------------------", flush=True)
-        print(flush=True)
+        print(file=log_file, flush=True)
+        print(f"-------------------- Iteration #{i_so_far} --------------------", file=log_file, flush=True)
+        print(f"Average Episodic Length: {avg_ep_lens}", file=log_file, flush=True)
+        print(f"Average Episodic Return: {avg_ep_rewards}", file=log_file,  flush=True)
+        print(f"Average Loss: {avg_actor_loss}", file=log_file,  flush=True)
+        print(f"Time steps So Far: {t_so_far}", file=log_file, flush=True)
+        print(f"Iteration took: {delta_t} secs", file=log_file, flush=True)
+        print(f"------------------------------------------------------", file=log_file, flush=True)
+        print(file=log_file, flush=True)
 
         # Reset batch-specific logging data
         self.logger['batch_lengths'] = []
         self.logger['batch_rewards'] = []
         self.logger['actor_losses'] = []
+
+

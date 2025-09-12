@@ -53782,3 +53782,39 @@ Time steps So Far: 700321
 Iteration took: 7.23 secs
 ------------------------------------------------------
 
+
+-------------------- Iteration #5977 --------------------
+Average Episodic Length: 23.6
+Average Episodic Return: 4.31
+Average Loss: -0.01762
+Time steps So Far: 700439
+Iteration took: 7.34 secs
+------------------------------------------------------
+
+
+-------------------- Iteration #5978 --------------------
+Average Episodic Length: 23.4
+Average Episodic Return: 3.34
+Average Loss: -0.01087
+Time steps So Far: 700556
+Iteration took: 7.28 secs
+------------------------------------------------------
+
+
+-------------------- Iteration #5979 --------------------
+Average Episodic Length: 23.4
+Average Episodic Return: 4.23
+Average Loss: -0.00978
+Time steps So Far: 700673
+Iteration took: 7.34 secs
+------------------------------------------------------
+
+
+-------------------- Iteration #5980 --------------------
+Average Episodic Length: 23.4
+Average Episodic Return: 3.46
+Average Loss: -0.00981
+Time steps So Far: 700790
+Iteration took: 7.3 secs
+------------------------------------------------------
+

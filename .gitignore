@@ -8,3 +8,6 @@ results/
 __pycache__/
 *.pth
 *.png
+*.out
+*.txt
+*.sh

@@ -52,7 +52,7 @@ def main(args):
         'episodes_per_batch': 5,
         'max_time_steps_per_episode': 25,
         'gamma': 0.99,
-        'n_updates_per_iteration': 10,
+        'n_updates_per_iteration': 3,
         'lr': 3e-4,
         'clip': 0.2
     }

@@ -152,8 +152,8 @@ class PPO:
             self._log_summary()
 
             if iterations_so_far % self.save_freq == 0:
-                torch.save(self.actor.state_dict(), './ppo_actor.pth')
-                torch.save(self.critic.state_dict(), './ppo_critic.pth')
+                torch.save(self.actor.state_dict(), f'./{self.seed}_ppo_actor.pth')
+                torch.save(self.critic.state_dict(), f'./{self.seed}_ppo_critic.pth')
 
     def _init_hyperparameters(self, hyperparameters):
         self.episodes_per_batch = 5
@@ -163,7 +163,7 @@ class PPO:
         self.gamma = 0.95
         self.clip = 0.2
 
-        self.seed = 42
+        self.seed = 45
         self.save_freq = 10
 
         for param, val in hyperparameters.items():

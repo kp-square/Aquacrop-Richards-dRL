@@ -5,18 +5,18 @@ from torch.optim import Adam
 from torch.distributions import MultivariateNormal
 import torch
 import random
-
+from concurrent.futures import ProcessPoolExecutor
 
 class PPO:
-    def __init__(self, policy_class, env, **hyperparameters):
-        assert (type(env.observation_space) is gym.spaces.Box)
-        assert (type(env.action_space) is gym.spaces.Box)
+    def __init__(self, policy_class, envs, **hyperparameters):
+        assert (type(envs[0].observation_space) is gym.spaces.Box)
+        assert (type(envs[0].action_space) is gym.spaces.Box)
 
         self._init_hyperparameters(hyperparameters)
 
-        self.env = env
-        self.obs_dim = env.observation_space.shape[0]
-        self.action_dim = env.action_space.shape[0]
+        self.envs = envs
+        self.obs_dim = envs[0].observation_space.shape[0]
+        self.action_dim = envs[0].action_space.shape[0]
 
         self.actor = policy_class(self.obs_dim, self.action_dim)  # predicts action probability
         self.critic = policy_class(self.obs_dim, 1)  # evaluates the action
@@ -26,6 +26,7 @@ class PPO:
 
         self.cov_var = torch.full(size=(self.action_dim,), fill_value=0.5)
         self.covariance_matrix = torch.diag(self.cov_var)
+        self.use_richards = False
 
         self.logger = {
             'delta_t': time.time_ns(),
@@ -36,6 +37,30 @@ class PPO:
             'actor_losses': []
         }
 
+    def run_episode_and_get_results(self, i):
+        obs, _ = self.envs[i].reset(i)
+        done = False
+        ep_obs = []
+        ep_acts = []
+        ep_log_probs = []
+        ep_rewards = []
+
+        for ep_t in range(self.max_time_steps_per_episode):
+
+            ep_obs.append(obs)
+            action, log_probs = self.get_action(obs)
+            obs, rewards, terminated, truncated, _ = self.envs[i].step(action)
+            done = terminated or truncated
+            ep_rewards.append(rewards)
+            ep_acts.append(action)
+            ep_log_probs.append(log_probs)
+
+            if done:
+                break
+
+        ep_length = ep_t + 1
+        return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs
+
     def rollout(self):
         batch_obs = []
         batch_acts = []
@@ -44,29 +69,18 @@ class PPO:
         batch_lengths = []
         without_replacement = list(range(self.episodes_per_batch))
         random.shuffle(without_replacement)
-        ep_rewards = []
-        batch_ep_t = 0
-        while batch_ep_t < self.episodes_per_batch:
-            ep_rewards = []
-            obs, _ = self.env.reset(options = without_replacement[batch_ep_t])
-            done = False
-
-            for ep_t in range(self.max_time_steps_per_episode):
-
-                batch_obs.append(obs)
-                action, log_probs = self.get_action(obs)
-                obs, rewards, terminated, truncated, _ = self.env.step(action)
-                done = terminated or truncated
-                ep_rewards.append(rewards)
-                batch_acts.append(action)
-                batch_log_probs.append(log_probs)
-
-                if done:
-                    break
-
-            batch_lengths.append(ep_t + 1)
-            batch_rewards.append(ep_rewards)
-            batch_ep_t += 1
+        try:
+            with ProcessPoolExecutor() as executor:
+                for ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs in executor.map(self.run_episode_and_get_results, without_replacement):
+                    batch_obs.extend(ep_obs)
+                    batch_acts.extend(ep_acts)
+                    batch_rewards.append(ep_rewards)
+                    batch_lengths.append(ep_length)
+                    batch_log_probs.extend(ep_log_probs)
+        except KeyboardInterrupt:
+            print("Caught KeyboardInterrupt, shutting down workers...")
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
 
         batch_obs = torch.from_numpy(np.array(batch_obs, dtype=np.float32))
         batch_acts = torch.from_numpy(np.array(batch_acts, dtype=np.float32))
@@ -154,11 +168,15 @@ class PPO:
             self._log_summary()
 
             if iterations_so_far % self.save_freq == 0:
-                torch.save(self.actor.state_dict(), f'./{self.seed}_ppo_actor.pth')
-                torch.save(self.critic.state_dict(), f'./{self.seed}_ppo_critic.pth')
+                if self.use_richards:
+                    torch.save(self.actor.state_dict(), f'./{self.seed}_richards_ppo_actor.pth')
+                    torch.save(self.critic.state_dict(), f'./{self.seed}_richards_ppo_critic.pth')
+                else:
+                    torch.save(self.actor.state_dict(), f'./{self.seed}_ppo_actor.pth')
+                    torch.save(self.critic.state_dict(), f'./{self.seed}_ppo_critic.pth')
 
     def _init_hyperparameters(self, hyperparameters):
-        self.episodes_per_batch = 5
+        self.episodes_per_batch = 1
         self.max_time_steps_per_episode = 25
         self.n_updates_per_iteration = 5
         self.lr = 0.005
@@ -174,8 +192,16 @@ class PPO:
         if self.seed is not None:
             assert (type(self.seed) is int)
 
-            torch.manual_seed(self.seed)
+            random.seed(self.seed)
             np.random.seed(self.seed)
+            torch.manual_seed(self.seed)
+
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed(self.seed)
+                torch.cuda.manual_seed_all(self.seed)
+
+            torch.backends.cudnn.deterministic = True
+            torch.backends.cudnn.benchmark = False
             print(f"Successfully set seed to {self.seed}")
 
     def _log_summary(self):
@@ -195,7 +221,11 @@ class PPO:
         avg_ep_rewards = str(round(avg_ep_rewards, 2))
         avg_actor_loss = str(round(avg_actor_loss, 5))
 
-        log_file = open(f"{self.seed}_training_log.txt", "a")
+        if self.use_richards:
+            log_file = open(f"{self.seed}_richards_training_log.txt", "a")
+        else:
+            log_file = open(f"{self.seed}_training_log.txt", "a")
+
         # Print logging statements
         print(file=log_file, flush=True)
         print(f"-------------------- Iteration #{i_so_far} --------------------", file=log_file, flush=True)

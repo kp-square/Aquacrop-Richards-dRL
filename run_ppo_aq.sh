@@ -1,12 +1,12 @@
 #!/bin/bash
 #
-#PBS -N Aquacrop_richards_hourly_45
+#PBS -N Aquacrop_richards_hourly
 #SBATCH --nodes=1
 #SBATCH --tasks-per-node=1
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=8gb
 #SBATCH --time=72:00:00
-#SBATCH --output=Aquacrop_ppo_45.out
+#SBATCH --output=Aquacrop_ppo.out
 
 cd $SLURM_SUBMIT_DIR
 cd /home/kpanthi/dev/thesis/aquacrop-richards/

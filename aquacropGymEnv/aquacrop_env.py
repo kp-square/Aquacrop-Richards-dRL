@@ -31,9 +31,9 @@ south_carolina_cotton_config = dict(
     irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
-    crop_price=1500.,  # $/ton - Example cotton price (adjust to current market price)
+    crop_price=1320.,  # $/ton - Example cotton price (adjust to current market price)
     irrigation_cost=1.2,  # $/ha-mm - Example cost (adjust to local SC costs)
-    fixed_cost=1320,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
+    fixed_cost=1500,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
     normalize_obs=True,

@@ -7,6 +7,42 @@ import torch
 import random
 from concurrent.futures import ProcessPoolExecutor
 
+
+def get_action(actor, obs, covariance_matrix):
+    mean = actor(obs)
+    dist = MultivariateNormal(mean, covariance_matrix)
+    action = dist.sample()
+    log_prob = dist.log_prob(action)
+    return action.detach().numpy(), log_prob.detach()
+
+def run_episode_and_get_results(env, actor, num, covariance_matrix, max_time_steps_per_episode):
+    obs, _ = env.reset(num)
+    done = False
+    ep_obs = []
+    ep_acts = []
+    ep_log_probs = []
+    ep_rewards = []
+
+    for ep_t in range(max_time_steps_per_episode):
+
+        ep_obs.append(obs)
+        action, log_probs = get_action(actor, obs, covariance_matrix)
+        obs, rewards, terminated, truncated, _ = env.step(action)
+        done = terminated or truncated
+        ep_rewards.append(rewards)
+        ep_acts.append(action)
+        ep_log_probs.append(log_probs)
+
+        if done:
+            break
+
+    ep_length = ep_t + 1
+    return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs
+
+def worker_unpacker(params):
+    return run_episode_and_get_results(*params)
+
+
 class PPO:
     def __init__(self, policy_class, envs, **hyperparameters):
         assert (type(envs[0].observation_space) is gym.spaces.Box)
@@ -37,29 +73,29 @@ class PPO:
             'actor_losses': []
         }
 
-    def run_episode_and_get_results(self, i):
-        obs, _ = self.envs[i].reset(i)
-        done = False
-        ep_obs = []
-        ep_acts = []
-        ep_log_probs = []
-        ep_rewards = []
-
-        for ep_t in range(self.max_time_steps_per_episode):
-
-            ep_obs.append(obs)
-            action, log_probs = self.get_action(obs)
-            obs, rewards, terminated, truncated, _ = self.envs[i].step(action)
-            done = terminated or truncated
-            ep_rewards.append(rewards)
-            ep_acts.append(action)
-            ep_log_probs.append(log_probs)
-
-            if done:
-                break
-
-        ep_length = ep_t + 1
-        return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs
+    # def run_episode_and_get_results(self, i):
+    #     obs, _ = self.envs[i].reset(i)
+    #     done = False
+    #     ep_obs = []
+    #     ep_acts = []
+    #     ep_log_probs = []
+    #     ep_rewards = []
+    #
+    #     for ep_t in range(self.max_time_steps_per_episode):
+    #
+    #         ep_obs.append(obs)
+    #         action, log_probs = self.get_action(obs)
+    #         obs, rewards, terminated, truncated, _ = self.envs[i].step(action)
+    #         done = terminated or truncated
+    #         ep_rewards.append(rewards)
+    #         ep_acts.append(action)
+    #         ep_log_probs.append(log_probs)
+    #
+    #         if done:
+    #             break
+    #
+    #     ep_length = ep_t + 1
+    #     return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs
 
     def rollout(self):
         batch_obs = []
@@ -69,9 +105,13 @@ class PPO:
         batch_lengths = []
         without_replacement = list(range(self.episodes_per_batch))
         random.shuffle(without_replacement)
+        params = []
+        for _num in without_replacement:
+            params.append((self.envs[_num], self.actor, _num, self.covariance_matrix, self.max_time_steps_per_episode))
         try:
             with ProcessPoolExecutor() as executor:
-                for ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs in executor.map(self.run_episode_and_get_results, without_replacement):
+                # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
+                for ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs in executor.map(worker_unpacker, params):
                     batch_obs.extend(ep_obs)
                     batch_acts.extend(ep_acts)
                     batch_rewards.append(ep_rewards)

@@ -1,5 +1,8 @@
+import copy
+
 import gymnasium as gym
 from gymnasium import spaces
+from gymnasium.utils import seeding
 import numpy as np
 import datetime
 import random
@@ -182,13 +185,14 @@ class AquaCropEnv(gym.Env):
         self.IRRIGATION_SHAPING_PENALTY = 0.0001
         self.use_richards = config["use_richards"]
         self.soil_texture = config["soil_texture"]
+        self.np_random = None
 
         # randomly drawn weather year
 
         if self.eval:
             self.chosen = self.year1
         else:
-            self.chosen = np.random.choice([i for i in range(self.year1, self.year2 + 1)])
+            self.chosen = self.np_random.choice([i for i in range(self.year1, self.year2 + 1)])
 
         # crop and soil choice
 
@@ -248,13 +252,14 @@ class AquaCropEnv(gym.Env):
         """
         re-initialize model and return first observation
         """
+        self.tsteps = 0
         self.wdf = self.gendf
-        np.random.seed(seed)
+        self.np_random, seed = seeding.np_random(seed)
         if not self.eval:
             if options is not None:
                 self.simcalyear = self.year1 + options
             else:
-                self.simcalyear = int(np.random.choice(np.arange(self.year1, self.year2 + 1)))
+                self.simcalyear = int(self.np_random.integers(self.year1, self.year2 + 1))
             self.chosen = self.simcalyear
 
 
@@ -267,9 +272,9 @@ class AquaCropEnv(gym.Env):
 
         if isinstance(self.max_irr_season, list):
             if isinstance(self.max_irr_season[0], list):
-                self.chosen_max_irr_season = float(np.random.choice(self.max_irr_season[0]))
+                self.chosen_max_irr_season = float(self.np_random.choice(self.max_irr_season[0]))
             else:
-                self.chosen_max_irr_season = float(np.random.randint(self.max_irr_season[0], self.max_irr_season[1]))
+                self.chosen_max_irr_season = float(self.np_random.integers(self.max_irr_season[0], self.max_irr_season[1]))
         else:
             self.chosen_max_irr_season = self.max_irr_season * 1.
 
@@ -278,8 +283,11 @@ class AquaCropEnv(gym.Env):
         month = self.planting_month
         day = self.planting_day
 
+        soil_copy = copy.deepcopy(self.soil)
+        crop_copy = copy.deepcopy(self.crop)
+
         self.model = AquaCropModel(f'{self.simcalyear}/{month}/{day}', f'{self.simcalyear}/12/31',
-                                   self.wdf, self.soil, self.crop,
+                                   self.wdf, soil_copy, crop_copy,
                                    irrigation_management=IrrigationManagement(irrigation_method=5,
                                                                               MaxIrr=self.chosen_max_irr_season),
                                    initial_water_content=InitialWaterContent(value=['FC'] * self.soil.nComp, method="Layer",
@@ -300,7 +308,7 @@ class AquaCropEnv(gym.Env):
         # default 1
 
         if self.dayshift:
-            dayshift = np.random.randint(1, self.dayshift + 1)
+            dayshift = self.np_random.integers(1, self.dayshift + 1)
             self.model.run_model(num_steps=dayshift, initialize_model=False)
 
         # store irrigation events
@@ -569,8 +577,8 @@ class AquaCropEnv(gym.Env):
 
             terminated = False
             truncated = False
-            while not terminated or truncated:
-                ob, r, terminated, truncated, _ = self.step(np.random.choice([0, 1], p=[0.9, 0.1]))
+            while not (terminated or truncated):
+                ob, r, terminated, truncated, _ = self.step(self.np_random.choice([0, 1], p=[0.9, 0.1]))
                 # ob,r,d,_=self.step(-0.5)
                 # ob,r,d,_=self.step(np.random.choice([-1.,0.],p=[0.9,0.1]))
                 obs.append(ob)

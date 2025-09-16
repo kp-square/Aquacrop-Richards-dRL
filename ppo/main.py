@@ -64,13 +64,14 @@ def test(envs, actor_model):
 def main(args):
     hyperparameters = {
         'episodes_per_batch': 15,
-        'max_time_steps_per_episode': 25,
+        'max_time_steps_per_episode': 30,
         'gamma': 0.99,
         'n_updates_per_iteration': 3,
         'lr': 1e-4,
         'clip': 0.2,
         'seed': args.seed,
-        'use_richards': args.use_richards
+        'use_richards': args.use_richards,
+        'parallel': args.parallel
     }
     use_richards = args.use_richards
 
@@ -106,6 +107,6 @@ if __name__ == '__main__':
     parser.add_argument("--critic_model", type=str, required=False, default='')
     parser.add_argument("--seed", type=int, required=False, default=42)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
-    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     args = parser.parse_args()
     main(args)

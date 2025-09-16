@@ -48,8 +48,6 @@ def run_episode_and_get_results(env, actor, num, covariance_matrix, max_time_ste
 
 def worker_unpacker(params):
     seed = params[-1]
-    import random, torch
-    import numpy as np
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -63,6 +61,8 @@ class PPO:
         assert (type(envs[0].action_space) is gym.spaces.Box)
         self.parallel = False
         self.use_richards = False
+
+        self.batch_size = 23 * 4
 
         self._init_hyperparameters(hyperparameters)
 
@@ -85,7 +85,8 @@ class PPO:
             'iterations_so_far': 0,
             'batch_length': [],
             'batch_returns': [],
-            'actor_losses': []
+            'actor_losses': [],
+            'critic_losses': [],
         }
 
     def rollout(self):
@@ -189,28 +190,42 @@ class PPO:
             # normalize the advantages
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-10)
 
+            total_obs = batch_obs.shape[0]
+            assert (total_obs % self.batch_size == 0)
+
             for _ in range(self.n_updates_per_iteration):
-                critic_values, curr_log_probs = self.evaluate(batch_obs, batch_acts)
+                start = 0
+                end = self.batch_size
+                actor_losses = []
+                critic_losses = []
+                while end <= total_obs:
+                    critic_values, curr_log_probs = self.evaluate(batch_obs[start:end], batch_acts[start:end])
 
-                # compute r(theta) * A(t)
-                ratios = torch.exp(curr_log_probs - batch_log_probs)
-                surr1 = ratios * advantages
+                    # compute r(theta) * A(t)
+                    ratios = torch.exp(curr_log_probs - batch_log_probs[start:end])
+                    surr1 = ratios * advantages[start:end]
 
-                # compute clipped value
-                surr2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * advantages
+                    # compute clipped value
+                    surr2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * advantages[start:end]
 
-                actor_loss = (-torch.min(surr1, surr2)).mean()
-                critic_loss = torch.nn.MSELoss()(critic_values, batch_rewards_to_go)
+                    actor_loss = (-torch.min(surr1, surr2)).mean()
+                    critic_loss = torch.nn.MSELoss()(critic_values, batch_rewards_to_go[start:end])
 
-                self.actor_optim.zero_grad()
-                actor_loss.backward(retain_graph=True)
-                self.actor_optim.step()
+                    self.actor_optim.zero_grad()
+                    actor_loss.backward(retain_graph=True)
+                    self.actor_optim.step()
 
-                self.critic_optim.zero_grad()
-                critic_loss.backward(retain_graph=True)
-                self.critic_optim.step()
+                    self.critic_optim.zero_grad()
+                    critic_loss.backward(retain_graph=True)
+                    self.critic_optim.step()
 
-                self.logger['actor_losses'].append(actor_loss.detach())
+                    actor_losses.append(actor_loss.detach())
+                    critic_losses.append(critic_loss.detach())
+
+                    start += self.batch_size
+                    end += self.batch_size
+                self.logger['actor_losses'].append(actor_losses)
+                self.logger['critic_losses'].append(critic_losses)
 
             self._log_summary()
 
@@ -225,7 +240,7 @@ class PPO:
     def _init_hyperparameters(self, hyperparameters):
         self.episodes_per_batch = 1
         self.max_time_steps_per_episode = 30
-        self.n_updates_per_iteration = 5
+        self.n_updates_per_iteration = 10
         self.lr = 0.005
         self.gamma = 0.95
         self.clip = 0.2
@@ -261,12 +276,14 @@ class PPO:
         i_so_far = self.logger['iterations_so_far']
         avg_ep_lens = np.mean(self.logger['batch_lengths'])
         avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
-        avg_actor_loss = np.mean([losses.float().mean() for losses in self.logger['actor_losses']])
+        avg_actor_loss = np.mean([np.mean(losses) for losses in self.logger['actor_losses']])
+        avg_critic_loss = np.mean([np.mean(losses) for losses in self.logger['critic_losses']])
 
         # Round decimal places for more aesthetic logging messages
         avg_ep_lens = str(round(avg_ep_lens, 2))
         avg_ep_rewards = str(round(avg_ep_rewards, 2))
         avg_actor_loss = str(round(avg_actor_loss, 5))
+        avg_critic_loss = str(round(avg_critic_loss, 5))
 
         if self.use_richards:
             log_file = open(f"{self.seed}_richards_training_log.txt", "a")
@@ -278,7 +295,8 @@ class PPO:
         print(f"-------------------- Iteration #{i_so_far} --------------------", file=log_file, flush=True)
         print(f"Average Episodic Length: {avg_ep_lens}", file=log_file, flush=True)
         print(f"Average Episodic Return: {avg_ep_rewards}", file=log_file, flush=True)
-        print(f"Average Loss: {avg_actor_loss}", file=log_file, flush=True)
+        print(f"Average Actor Loss: {avg_actor_loss}", file=log_file, flush=True)
+        print(f"Average Critic Loss: {avg_critic_loss}", file=log_file, flush=True)
         print(f"Time steps So Far: {t_so_far}", file=log_file, flush=True)
         print(f"Iteration took: {delta_t} secs", file=log_file, flush=True)
         print(f"------------------------------------------------------", file=log_file, flush=True)
@@ -288,3 +306,4 @@ class PPO:
         self.logger['batch_lengths'] = []
         self.logger['batch_rewards'] = []
         self.logger['actor_losses'] = []
+        self.logger['critic_losses'] = []

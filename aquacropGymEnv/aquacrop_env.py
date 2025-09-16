@@ -249,7 +249,7 @@ class AquaCropEnv(gym.Env):
         re-initialize model and return first observation
         """
         self.wdf = self.gendf
-
+        np.random.seed(seed)
         if not self.eval:
             if options is not None:
                 self.simcalyear = self.year1 + options

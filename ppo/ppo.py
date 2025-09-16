@@ -15,8 +15,9 @@ def get_action(actor, obs, covariance_matrix):
     log_prob = dist.log_prob(action)
     return action.detach().numpy(), log_prob.detach()
 
+
 def run_episode_and_get_results(env, actor, num, covariance_matrix, max_time_steps_per_episode):
-    obs, _ = env.reset(num)
+    obs, _ = env.reset(options=num)
     done = False
     ep_obs = []
     ep_acts = []
@@ -39,6 +40,7 @@ def run_episode_and_get_results(env, actor, num, covariance_matrix, max_time_ste
     ep_length = ep_t + 1
     return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs
 
+
 def worker_unpacker(params):
     return run_episode_and_get_results(*params)
 
@@ -47,6 +49,8 @@ class PPO:
     def __init__(self, policy_class, envs, **hyperparameters):
         assert (type(envs[0].observation_space) is gym.spaces.Box)
         assert (type(envs[0].action_space) is gym.spaces.Box)
+        self.parallel = False
+        self.use_richards = False
 
         self._init_hyperparameters(hyperparameters)
 
@@ -62,7 +66,6 @@ class PPO:
 
         self.cov_var = torch.full(size=(self.action_dim,), fill_value=0.5)
         self.covariance_matrix = torch.diag(self.cov_var)
-        self.use_richards = False
 
         self.logger = {
             'delta_t': time.time_ns(),
@@ -106,21 +109,36 @@ class PPO:
         without_replacement = list(range(self.episodes_per_batch))
         random.shuffle(without_replacement)
         params = []
-        for _num in without_replacement:
-            params.append((self.envs[_num], self.actor, _num, self.covariance_matrix, self.max_time_steps_per_episode))
-        try:
-            with ProcessPoolExecutor() as executor:
-                # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
-                for ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs in executor.map(worker_unpacker, params):
-                    batch_obs.extend(ep_obs)
-                    batch_acts.extend(ep_acts)
-                    batch_rewards.append(ep_rewards)
-                    batch_lengths.append(ep_length)
-                    batch_log_probs.extend(ep_log_probs)
-        except KeyboardInterrupt:
-            print("Caught KeyboardInterrupt, shutting down workers...")
-            executor.shutdown(wait=False, cancel_futures=True)
-            raise
+
+        if self.parallel:
+            for _num in without_replacement:
+                params.append(
+                    (self.envs[_num], self.actor, _num, self.covariance_matrix, self.max_time_steps_per_episode))
+            try:
+                with ProcessPoolExecutor() as executor:
+                    # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
+                    for ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs in executor.map(worker_unpacker, params):
+                        batch_obs.extend(ep_obs)
+                        batch_acts.extend(ep_acts)
+                        batch_rewards.append(ep_rewards)
+                        batch_lengths.append(ep_length)
+                        batch_log_probs.extend(ep_log_probs)
+            except KeyboardInterrupt:
+                print("Caught KeyboardInterrupt, shutting down workers...")
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
+
+        else:
+            for _num in without_replacement:
+                ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs = run_episode_and_get_results(self.envs[_num],
+                                                                                                   self.actor, _num,
+                                                                                                   self.covariance_matrix,
+                                                                                                   self.max_time_steps_per_episode)
+                batch_obs.extend(ep_obs)
+                batch_acts.extend(ep_acts)
+                batch_rewards.append(ep_rewards)
+                batch_lengths.append(ep_length)
+                batch_log_probs.extend(ep_log_probs)
 
         batch_obs = torch.from_numpy(np.array(batch_obs, dtype=np.float32))
         batch_acts = torch.from_numpy(np.array(batch_acts, dtype=np.float32))
@@ -270,8 +288,8 @@ class PPO:
         print(file=log_file, flush=True)
         print(f"-------------------- Iteration #{i_so_far} --------------------", file=log_file, flush=True)
         print(f"Average Episodic Length: {avg_ep_lens}", file=log_file, flush=True)
-        print(f"Average Episodic Return: {avg_ep_rewards}", file=log_file,  flush=True)
-        print(f"Average Loss: {avg_actor_loss}", file=log_file,  flush=True)
+        print(f"Average Episodic Return: {avg_ep_rewards}", file=log_file, flush=True)
+        print(f"Average Loss: {avg_actor_loss}", file=log_file, flush=True)
         print(f"Time steps So Far: {t_so_far}", file=log_file, flush=True)
         print(f"Iteration took: {delta_t} secs", file=log_file, flush=True)
         print(f"------------------------------------------------------", file=log_file, flush=True)
@@ -281,5 +299,3 @@ class PPO:
         self.logger['batch_lengths'] = []
         self.logger['batch_rewards'] = []
         self.logger['actor_losses'] = []
-
-

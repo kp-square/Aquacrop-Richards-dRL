@@ -17,7 +17,7 @@ def get_action(actor, obs, covariance_matrix):
 
 
 def run_episode_and_get_results(env, actor, num, covariance_matrix, max_time_steps_per_episode, seed):
-    obs, _ = env.reset(options=num)
+    obs, _ = env.reset(options={'idx_year': num})
     done = False
     ep_obs = []
     ep_acts = []

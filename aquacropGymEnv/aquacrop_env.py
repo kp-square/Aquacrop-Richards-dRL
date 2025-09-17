@@ -26,9 +26,9 @@ south_carolina_cotton_config = dict(
     crop='Cotton',  # crop type (str or CropClass)
     planting_date='04/15',  # Typical South Carolina cotton planting date (adjust as needed)
     soil='SandyLoam',  # Common soil type for cotton in SC (adjust to specific region if needed)
-    dayshift=1,  # maximum number of days to simulate at start of season (randomly drawn)
+    dayshift=7,  # maximum number of days to simulate at start of season (randomly drawn)
     include_rain=True,  # Include rainfall in the simulation
-    days_to_irr=7,  # number of days (sim steps) to take between irrigation decisions
+    days_to_irr=3,  # number of days (sim steps) to take between irrigation decisions
     max_irr=25,  # maximum irrigation depth per event (mm) -  adjust as needed for SC
     max_irr_season=500,  # maximum irrigation appl for season (mm) - adjust based on typical SC cotton needs
     irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
@@ -257,7 +257,7 @@ class AquaCropEnv(gym.Env):
         self.np_random, seed = seeding.np_random(seed)
         if not self.eval:
             if options is not None:
-                self.simcalyear = self.year1 + options
+                self.simcalyear = self.year1 + options.get('idx_year', 0)
             else:
                 self.simcalyear = int(self.np_random.integers(self.year1, self.year2 + 1))
             self.chosen = self.simcalyear

@@ -53,7 +53,7 @@ def train(train_envs, val_envs, hyperparameters, actor_model='', critic_model=''
     print("Training (with CSV logger + Monitor wrappers)...", flush=True)
 
     # Configure logger to write CSV + Tensorboard + stdout
-    new_logger = configure(folder=log_dir, format_strings=["stdout", "csv", "tensorboard"])
+    # new_logger = configure(folder=log_dir, format_strings=["stdout", "csv"])
     number_of_training_years = hyperparameters['number_of_training_years']
     total_years = hyperparameters['total_years']
     # Make vec envs with Monitor writing into log_dir
@@ -71,16 +71,17 @@ def train(train_envs, val_envs, hyperparameters, actor_model='', critic_model=''
                 clip_range=hyperparameters.get('clip', 0.2),
                 seed=hyperparameters.get('seed', None),
                 verbose=1,
-                policy_kwargs=default_policy_kwargs)
+                policy_kwargs=default_policy_kwargs,
+                tensorboard_log=log_dir)
 
-    model.set_logger(new_logger)
+    #model.set_logger(new_logger)
 
     # (Optional) load an existing SB3 model (single file)
     if actor_model != '' and critic_model == '':
         try:
             print(f"Loading SB3 model from {actor_model} ...", flush=True)
             model = PPO.load(actor_model, env=train_vec_env)
-            model.set_logger(new_logger)
+            #model.set_logger(new_logger)
             print("Loaded SB3 model.", flush=True)
         except Exception as e:
             print(f"Could not load SB3 model {actor_model}: {e}. Training from scratch.", flush=True)
@@ -88,7 +89,7 @@ def train(train_envs, val_envs, hyperparameters, actor_model='', critic_model=''
     # train
 
     total_timesteps = int(10_000)
-    eval_callback = EvalCallback(val_vec_env, best_model_save_path='logs/ppo_eval', log_path='logs/ppo_eval', n_eval_episodes=4, eval_freq=600, verbose=1)
+    eval_callback = EvalCallback(val_vec_env, best_model_save_path='logs/ppo_eval', log_path='logs/ppo_eval', n_eval_episodes=4,  eval_freq=4800, verbose=1)
 
     model.learn(total_timesteps=total_timesteps, callback=eval_callback)
 
@@ -99,141 +100,14 @@ def train(train_envs, val_envs, hyperparameters, actor_model='', critic_model=''
     except Exception as e:
         print(f"Warning saving model: {e}", flush=True)
 
-    # After training, create the plots
-    plot_training_logs(log_dir)
-
     return model
 
-
-def plot_training_logs(log_dir):
-    """Plot reward and loss graphs from SB3 Monitor CSVs and logger progress.csv.
-
-    - Reward plot: aggregates monitor_*.csv files (each has per-episode rows).
-    - Loss plot: reads progress.csv and plots any columns that look like losses.
-    """
-    # 1) Episode reward plot (from monitor_*.csv)
-    monitor_files = sorted(glob.glob(os.path.join(log_dir, "monitor_*.csv")))
-    if not monitor_files:
-        print("No monitor files found in", log_dir)
-    else:
-        ep_frames = []
-        for mf in monitor_files:
-            try:
-                # Monitor files often contain header lines starting with '#'
-                df = pd.read_csv(mf, comment="#", header=None)
-                # SB3 Monitor default layout: r, l, t
-                # If headerless, name columns accordingly
-                if df.shape[1] >= 3:
-                    df = df.iloc[:, :3]
-                    df.columns = ["r", "l", "t"]
-                else:
-                    df.columns = ["r", "l", "t"][: df.shape[1]]
-                ep_frames.append(df[["r", "l", "t"]])
-            except Exception as e:
-                print(f"Failed to read {mf}: {e}")
-
-        if ep_frames:
-            all_eps = pd.concat(ep_frames, ignore_index=True)
-            all_eps.reset_index(inplace=True)
-            all_eps.rename(columns={"index": "episode"}, inplace=True)
-
-            plt.figure()
-            plt.plot(all_eps["episode"], all_eps["r"], marker='.', linewidth=0.8)
-            plt.xlabel("Episode")
-            plt.ylabel("Episode reward (r)")
-            plt.title("Episode reward vs episode")
-            reward_png = os.path.join(log_dir, "episode_reward.png")
-            plt.savefig(reward_png, bbox_inches='tight')
-            print("Saved episode reward plot to", reward_png)
-            plt.show()
-
-    # 2) Loss plot (from progress.csv created by CSV logger)
-    progress_path = os.path.join(log_dir, "progress.csv")
-    if not os.path.exists(progress_path):
-        print("No progress.csv found in", log_dir, "- cannot plot losses.")
-        return
-
-    try:
-        progress = pd.read_csv(progress_path)
-    except Exception as e:
-        print("Failed to read progress.csv:", e)
-        return
-
-    # Heuristically find loss-like columns (value loss / policy loss / entropy loss / pg_loss)
-    loss_candidates = [c for c in progress.columns if
-                       any(k in c.lower() for k in ["loss", "policy", "value", "entropy", "pg", "policy_gradient"])]
-    # Filter out non-loss columns like 'policy/learning_rate' by selecting ones containing 'loss' or specific names
-    loss_cols = [c for c in loss_candidates if
-                 "loss" in c.lower() or "policy_gradient" in c.lower() or "entropy_loss" in c.lower() or "policy" in c.lower() and (
-                             "loss" in c.lower() or "gradient" in c.lower()) or "value" in c.lower()]
-
-    # Deduplicate while preserving order
-    seen = set()
-    loss_cols = [x for x in loss_cols if not (x in seen or seen.add(x))]
-
-    if not loss_cols:
-        # fallback: find any numeric columns that are not 'time/total_timesteps' or 'episodes'
-        possible = [c for c in progress.columns if
-                    pd.api.types.is_numeric_dtype(progress[c]) and c not in ["time/total_timesteps", "time/steps"]]
-        print("No obvious loss columns found. Available numeric columns:", possible)
-        print("Try inspecting progress.csv manually to locate loss columns.")
-        return
-
-    # Plot each loss-like column on the same figure (separate lines)
-    plt.figure()
-    x_axis = None
-    if "time/total_timesteps" in progress.columns:
-        x_axis = progress["time/total_timesteps"]
-    elif "time/steps" in progress.columns:
-        x_axis = progress["time/steps"]
-    else:
-        x_axis = range(len(progress))
-
-    for col in loss_cols:
-        try:
-            plt.plot(x_axis, progress[col], linewidth=0.8, label=col)
-        except Exception:
-            pass
-
-    plt.xlabel("Training step")
-    plt.ylabel("Loss / metric")
-    plt.title("Training losses / metrics over time")
-    plt.legend(loc="upper right", fontsize="small")
-    loss_png = os.path.join(log_dir, "training_losses.png")
-    plt.savefig(loss_png, bbox_inches='tight')
-    print("Saved loss plot to", loss_png)
-    plt.show()
-
-
-def test(envs, actor_model):
-    print(f"Testing {actor_model}", flush=True)
-
-    if actor_model == '':
-        print("No model file specified. Exiting...", flush=True)
-        sys.exit(0)
-
-    vec_env = make_vec_env_from_list(envs)
-
-    # Load SB3 model (expects a saved PPO .zip file from SB3)
-    try:
-        model = PPO.load(actor_model, env=vec_env)
-    except Exception as e:
-        print(f"Failed to load SB3 model from {actor_model}: {e}", flush=True)
-        sys.exit(1)
-
-    # Evaluate policy for several episodes
-    # evaluate_policy returns (mean_reward, std_reward)
-    mean_reward, std_reward = evaluate_policy(model, model.get_env(), n_eval_episodes=10, deterministic=True)
-    print(f"Evaluation over 10 episodes — mean_reward: {mean_reward:.3f} +/- {std_reward:.3f}", flush=True)
-
-    # If you have a custom eval_policy(...) function you prefer, you can call:
-    # eval_policy(policy=model.policy, env=vec_env.envs[0])
 
 
 def main(args):
     hyperparameters = {
-        'episodes_per_batch': 16,
-        'validation_batch': 5,
+        'episodes_per_batch': 3,
+        'validation_batch': 2,
         'number_of_training_years': 16,
         'total_years': 20,
         'max_time_steps_per_episode': 60,

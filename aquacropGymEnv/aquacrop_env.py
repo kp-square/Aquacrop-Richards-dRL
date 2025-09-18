@@ -26,7 +26,7 @@ south_carolina_cotton_config = dict(
     crop='Cotton',  # crop type (str or CropClass)
     planting_date='04/15',  # Typical South Carolina cotton planting date (adjust as needed)
     soil='SandyLoam',  # Common soil type for cotton in SC (adjust to specific region if needed)
-    dayshift=7,  # maximum number of days to simulate at start of season (randomly drawn)
+    dayshift=1,  # maximum number of days to simulate at start of season (randomly drawn)
     include_rain=True,  # Include rainfall in the simulation
     days_to_irr=3,  # number of days (sim steps) to take between irrigation decisions
     max_irr=25,  # maximum irrigation depth per event (mm) -  adjust as needed for SC
@@ -36,7 +36,7 @@ south_carolina_cotton_config = dict(
     # initial water content (adjust based on typical SC conditions)
     crop_price=1320.,  # $/ton - Example cotton price (adjust to current market price)
     irrigation_cost=1.2,  # $/ha-mm - Example cost (adjust to local SC costs)
-    fixed_cost=1500,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
+    fixed_cost=2000,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
     normalize_obs=False,
@@ -267,7 +267,7 @@ class AquaCropEnv(gym.Env):
             # simulate the specified year in evaluation mode
             self.chosen = self.year2 + 1
             self.simcalyear = self.chosen
-
+        print(self.simcalyear)
         # irrigation cap
 
         if isinstance(self.max_irr_season, list):

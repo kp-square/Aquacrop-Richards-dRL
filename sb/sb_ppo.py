@@ -62,9 +62,9 @@ def train(train_envs, val_envs, hyperparameters, actor_model='', critic_model=''
     # create model and attach new logger
     model = PPO(policy="MlpPolicy",
                 env=train_vec_env,
-                learning_rate=hyperparameters.get('lr', 3e-4),
+                learning_rate=hyperparameters.get('lr', 1e-4),
                 n_steps=hyperparameters.get('max_time_steps_per_episode', 2048),
-                batch_size=min(168, hyperparameters.get('max_time_steps_per_episode', 2048) * hyperparameters.get(
+                batch_size=min(54*8, hyperparameters.get('max_time_steps_per_episode', 2048) * hyperparameters.get(
                     'episodes_per_batch', 1)),
                 n_epochs=hyperparameters.get('n_updates_per_iteration', 10),
                 gamma=hyperparameters.get('gamma', 0.99),
@@ -112,7 +112,7 @@ def main(args):
         'total_years': 20,
         'max_time_steps_per_episode': 60,
         'gamma': 0.99,
-        'n_updates_per_iteration': 5,
+        'n_updates_per_iteration': 2,
         'lr': 3e-4,
         'clip': 0.2,
         'seed': args.seed,

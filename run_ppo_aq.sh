@@ -3,8 +3,8 @@
 #PBS -N Aquacrop_richards_hourly
 #SBATCH --nodes=1
 #SBATCH --tasks-per-node=1
-#SBATCH --cpus-per-task=1
-#SBATCH --mem=8gb
+#SBATCH --cpus-per-task=16
+#SBATCH --mem=16gb
 #SBATCH --time=72:00:00
 #SBATCH --output=Aquacrop_ppo.out
 
@@ -14,4 +14,4 @@ module load anaconda3/2023.09-0
 
 
 # Run V2.py with the parameters
-/home/kpanthi/.conda/envs/drl/bin/python -m ppo.main
+/home/kpanthi/.conda/envs/drl/bin/python -m ppo.main --seed 56 --use_richards False --parallel True

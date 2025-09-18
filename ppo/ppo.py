@@ -8,22 +8,27 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 
-def get_action(actor, obs, covariance_matrix):
+def get_action(actor, obs, covariance_matrix, deterministic = False):
     mean = actor(obs)
     dist = MultivariateNormal(mean, covariance_matrix)
     action = dist.sample()
     log_prob = dist.log_prob(action)
+
+    if deterministic:
+        return mean.detach().numpy(), 1.0
+
     return action.detach().numpy(), log_prob.detach()
 
 
-def run_episode_and_get_results(env, actor, num, covariance_matrix, max_time_steps_per_episode, seed):
+def run_episode_and_get_results(env, actor, critic, num, covariance_matrix, max_time_steps_per_episode, seed, deterministic):
     obs, _ = env.reset(options={'idx_year': num})
     done = False
     ep_obs = []
     ep_acts = []
     ep_log_probs = []
     ep_rewards = []
-    actor.eval()
+    ep_vals = []
+    ep_dones = []
     # hashes = [hashlib.md5(p.numpy().tobytes()).hexdigest() for p in actor.state_dict().values()]
     # checksum = hashlib.md5("".join(hashes).encode()).hexdigest()
     # print(f'Worker {num} model checksum: {checksum}')
@@ -31,19 +36,22 @@ def run_episode_and_get_results(env, actor, num, covariance_matrix, max_time_ste
     for ep_t in range(max_time_steps_per_episode):
         ep_obs.append(obs)
         with torch.no_grad():
-            action, log_probs = get_action(actor, obs, covariance_matrix)
+            action, log_probs = get_action(actor, obs, covariance_matrix, deterministic)
+            val = critic(obs)
         obs, rewards, terminated, truncated, _ = env.step(action)
         done = terminated or truncated
+        ep_dones.append(done)
         ep_rewards.append(rewards)
         ep_acts.append(action)
         ep_log_probs.append(log_probs)
-
+        ep_vals.append(val.detach().flatten())
         if done:
+            ep_done = True
             break
 
     actor.train()
     ep_length = ep_t + 1
-    return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs
+    return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals
 
 
 def worker_unpacker(params):
@@ -62,8 +70,12 @@ class PPO:
         self.parallel = False
         self.use_richards = False
 
-        self.batch_size = 23 * 4
-
+        self.batch_size = 54 * 8
+        self.deterministic = False
+        self.lamda = 0.98
+        self.ent_coef = 0.01
+        self.max_grad_norm = 0.5
+        self.target_kl = 0.02
         self._init_hyperparameters(hyperparameters)
 
         self.envs = envs
@@ -95,22 +107,26 @@ class PPO:
         batch_log_probs = []
         batch_rewards = []
         batch_lengths = []
+        batch_done = []
+        batch_vals = []
         without_replacement = list(range(self.episodes_per_batch))
         random.shuffle(without_replacement)
         params = []
         if self.parallel:
             for _num in without_replacement:
                 params.append(
-                    (self.envs[_num], self.actor, _num, self.covariance_matrix, self.max_time_steps_per_episode, self.seed))
+                    (self.envs[_num], self.actor, self.critic, _num, self.covariance_matrix, self.max_time_steps_per_episode, self.seed, self.deterministic))
             try:
                 with ProcessPoolExecutor() as executor:
                     # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
-                    for ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs in executor.map(worker_unpacker, params):
+                    for ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals in executor.map(worker_unpacker, params):
                         batch_obs.extend(ep_obs)
                         batch_acts.extend(ep_acts)
                         batch_rewards.append(ep_rewards)
                         batch_lengths.append(ep_length)
                         batch_log_probs.extend(ep_log_probs)
+                        batch_done.append(ep_dones)
+                        batch_vals.append(ep_vals)
             except KeyboardInterrupt:
                 print("Caught KeyboardInterrupt, shutting down workers...")
                 executor.shutdown(wait=False, cancel_futures=True)
@@ -118,16 +134,18 @@ class PPO:
 
         else:
             for _num in without_replacement:
-                ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs = run_episode_and_get_results(self.envs[_num],
-                                                                                                   self.actor, _num,
+                ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals = run_episode_and_get_results(self.envs[_num],
+                                                                                                   self.actor, self.critic, _num,
                                                                                                    self.covariance_matrix,
                                                                                                    self.max_time_steps_per_episode,
-                                                                                                   self.seed)
+                                                                                                   self.seed, self.deterministic)
                 batch_obs.extend(ep_obs)
                 batch_acts.extend(ep_acts)
                 batch_rewards.append(ep_rewards)
                 batch_lengths.append(ep_length)
                 batch_log_probs.extend(ep_log_probs)
+                batch_done.append(ep_dones)
+                batch_vals.append(ep_vals)
 
         batch_obs = torch.from_numpy(np.array(batch_obs, dtype=np.float32))
         batch_acts = torch.from_numpy(np.array(batch_acts, dtype=np.float32))
@@ -137,7 +155,29 @@ class PPO:
         reward_sum = sum([max(rw) for rw in batch_rewards])
         self.logger['batch_rewards'] = batch_rewards
         self.logger['batch_lengths'] = batch_lengths
-        return batch_obs, batch_acts, batch_log_probs, batch_rewards_to_go, batch_lengths
+        return batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go, batch_lengths, batch_vals, batch_done
+
+
+    def calculate_gae(self, rewards, values, dones):
+        batch_advantages = []
+
+        for ep_reward, ep_vals, ep_dones in zip(rewards, values, dones):
+            advantages = []
+            last_adv = 0
+
+            for t in reversed(range(len(ep_reward))):
+                if t+1 < len(ep_reward):
+                    delta = ep_reward[t] + self.gamma * ep_vals[t+1] * (1- ep_dones[t+1]) - ep_vals[t]
+                else:
+                    delta = ep_reward[t] - ep_vals[t]
+
+                advantage = delta + self.gamma * self.lamda * (1- ep_dones[t]) * last_adv
+                last_adv = advantage
+                advantages.insert(0, advantage)
+
+            batch_advantages.extend(advantages)
+
+        return torch.tensor(batch_advantages, dtype=torch.float)
 
     def compute_rewards_to_go(self, batch_rewards):
         batch_rewards_to_go = []
@@ -156,6 +196,9 @@ class PPO:
         dist = MultivariateNormal(mean, self.covariance_matrix)
         action = dist.sample()
         log_prob = dist.log_prob(action)
+
+        if self.deterministic:
+            return mean.detach().numpy(), 1.0
         return action.detach().numpy(), log_prob.detach()
 
     def evaluate(self, batch_obs, batch_acts):
@@ -165,7 +208,7 @@ class PPO:
         dist = MultivariateNormal(mean, self.covariance_matrix)
         log_probs = dist.log_prob(batch_acts)
 
-        return critic_values, log_probs
+        return critic_values, log_probs, dist.entropy()
 
     def learn(self, total_time_steps):
 
@@ -177,15 +220,20 @@ class PPO:
 
         # Training Loop
         while time_steps_so_far < total_time_steps:
-            batch_obs, batch_acts, batch_log_probs, batch_rewards_to_go, batch_length = self.rollout()
+            self.actor.eval()
+            self.critic.eval()
+            batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go, batch_length, batch_vals, batch_dones = self.rollout()
+            self.actor.train()
+            self.critic.train()
             time_steps_so_far += np.sum(batch_length)
             iterations_so_far += 1
 
             self.logger['time_steps_so_far'] = time_steps_so_far
             self.logger['iterations_so_far'] = iterations_so_far
 
-            critic_values, _ = self.evaluate(batch_obs, batch_acts)
-            advantages = batch_rewards_to_go - critic_values.detach()
+            # critic_values, _ = self.evaluate(batch_obs, batch_acts)
+            # advantages = batch_rewards_to_go - critic_values.detach()
+            advantages = self.calculate_gae(batch_rewards, batch_vals, batch_dones)
 
             # normalize the advantages
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-10)
@@ -198,25 +246,33 @@ class PPO:
                 end = self.batch_size
                 actor_losses = []
                 critic_losses = []
+                approx_kl = - float('inf')
                 while end <= total_obs:
-                    critic_values, curr_log_probs = self.evaluate(batch_obs[start:end], batch_acts[start:end])
+                    critic_values, curr_log_probs, entropy = self.evaluate(batch_obs[start:end], batch_acts[start:end])
 
                     # compute r(theta) * A(t)
-                    ratios = torch.exp(curr_log_probs - batch_log_probs[start:end])
+                    logratios = curr_log_probs - batch_log_probs[start:end]
+                    ratios = torch.exp(logratios)
+                    approx_kl = ((ratios - 1) - logratios).mean()
                     surr1 = ratios * advantages[start:end]
 
                     # compute clipped value
                     surr2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * advantages[start:end]
 
-                    actor_loss = (-torch.min(surr1, surr2)).mean()
+                    actor_loss = -torch.min(surr1, surr2).mean()
                     critic_loss = torch.nn.MSELoss()(critic_values, batch_rewards_to_go[start:end])
+
+                    entropy_loss = entropy.mean()
+                    actor_loss = actor_loss - self.ent_coef * entropy_loss
 
                     self.actor_optim.zero_grad()
                     actor_loss.backward(retain_graph=True)
+                    torch.nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
                     self.actor_optim.step()
 
                     self.critic_optim.zero_grad()
                     critic_loss.backward(retain_graph=True)
+                    torch.nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
                     self.critic_optim.step()
 
                     actor_losses.append(actor_loss.detach())
@@ -224,6 +280,7 @@ class PPO:
 
                     start += self.batch_size
                     end += self.batch_size
+
                 self.logger['actor_losses'].append(actor_losses)
                 self.logger['critic_losses'].append(critic_losses)
 

@@ -24,13 +24,13 @@ south_carolina_cotton_config = dict(
     year2=2018,  # upper bound on train years
     max_year=2023, # latest year
     crop='Cotton',  # crop type (str or CropClass)
-    planting_date='04/15',  # Typical South Carolina cotton planting date (adjust as needed)
+    planting_date='04/02',  # Typical South Carolina cotton planting date (adjust as needed)
     soil='SandyLoam',  # Common soil type for cotton in SC (adjust to specific region if needed)
     dayshift=1,  # maximum number of days to simulate at start of season (randomly drawn)
     include_rain=True,  # Include rainfall in the simulation
     days_to_irr=3,  # number of days (sim steps) to take between irrigation decisions
     max_irr=25,  # maximum irrigation depth per event (mm) -  adjust as needed for SC
-    max_irr_season=500,  # maximum irrigation appl for season (mm) - adjust based on typical SC cotton needs
+    max_irr_season=1500,  # maximum irrigation appl for season (mm) - adjust based on typical SC cotton needs
     irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
@@ -280,17 +280,18 @@ class AquaCropEnv(gym.Env):
 
         # create and initialize model
 
-        month = self.planting_month
-        day = self.planting_day
+        month = self.planting_month + self.np_random.integers(0, 2)
+        day = self.planting_day + self.np_random.integers(0, 25)
 
         soil_copy = copy.deepcopy(self.soil)
         crop_copy = copy.deepcopy(self.crop)
-
+        crop_copy.planting_date = f'{month}/{day}'
+        init_wc_value = (self.np_random.integers(70, 100)/100) * self.soil.profile.th_fc
         self.model = AquaCropModel(f'{self.simcalyear}/{month}/{day}', f'{self.simcalyear}/12/31',
                                    self.wdf, soil_copy, crop_copy,
                                    irrigation_management=IrrigationManagement(irrigation_method=5,
                                                                               MaxIrr=self.chosen_max_irr_season),
-                                   initial_water_content=InitialWaterContent(value=['FC'] * self.soil.nComp, method="Layer",
+                                   initial_water_content=InitialWaterContent(value=init_wc_value, wc_type='Num',
                                                                              depth_layer=self.soil.profile.Layer),
                                    # initial_water_content=self.init_wc,
                                    co2_concentration=self.CO2conc,
@@ -402,7 +403,6 @@ class AquaCropEnv(gym.Env):
                                InitCond.biomass,
                                self.chosen_max_irr_season - InitCond.irr_cum,
                                # InitCond.GrowthStage,
-
                            ]
                            + [f for f in forecast]
                            # +[ir for ir in ir_sched]

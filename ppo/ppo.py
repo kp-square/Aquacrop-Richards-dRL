@@ -21,7 +21,7 @@ def get_action(actor, obs, covariance_matrix, deterministic = False):
 
 
 def run_episode_and_get_results(env, actor, critic, num, covariance_matrix, max_time_steps_per_episode, seed, deterministic):
-    obs, _ = env.reset(options={'idx_year': num})
+    obs, _ = env.reset(options={'idx_year': num}, seed=num + seed)
     done = False
     ep_obs = []
     ep_acts = []
@@ -76,6 +76,7 @@ class PPO:
         self.ent_coef = 0.01
         self.max_grad_norm = 0.5
         self.target_kl = 0.02
+        self.number_of_training_years = 16
         self._init_hyperparameters(hyperparameters)
 
         self.envs = envs
@@ -109,13 +110,13 @@ class PPO:
         batch_lengths = []
         batch_done = []
         batch_vals = []
-        without_replacement = list(range(self.episodes_per_batch))
+        without_replacement = [ i % self.number_of_training_years for i in (range(self.episodes_per_batch))]
         random.shuffle(without_replacement)
         params = []
         if self.parallel:
-            for _num in without_replacement:
+            for i, _num in enumerate(without_replacement):
                 params.append(
-                    (self.envs[_num], self.actor, self.critic, _num, self.covariance_matrix, self.max_time_steps_per_episode, self.seed, self.deterministic))
+                    (self.envs[_num], self.actor, self.critic, _num, self.covariance_matrix, self.max_time_steps_per_episode, self.seed + i, self.deterministic))
             try:
                 with ProcessPoolExecutor() as executor:
                     # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
@@ -133,12 +134,12 @@ class PPO:
                 raise
 
         else:
-            for _num in without_replacement:
+            for i,_num in enumerate(without_replacement):
                 ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals = run_episode_and_get_results(self.envs[_num],
                                                                                                    self.actor, self.critic, _num,
                                                                                                    self.covariance_matrix,
                                                                                                    self.max_time_steps_per_episode,
-                                                                                                   self.seed, self.deterministic)
+                                                                                                   self.seed+i, self.deterministic)
                 batch_obs.extend(ep_obs)
                 batch_acts.extend(ep_acts)
                 batch_rewards.append(ep_rewards)
@@ -238,16 +239,18 @@ class PPO:
             # normalize the advantages
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-10)
 
-            total_obs = batch_obs.shape[0]
-            assert (total_obs % self.batch_size == 0)
+            totals = len(batch_length)
+            assert (totals % self.batch_size == 0)
 
             for _ in range(self.n_updates_per_iteration):
                 start = 0
-                end = self.batch_size
+                end = 0
+                iters = len(batch_length) // self.batch_size
                 actor_losses = []
                 critic_losses = []
-                approx_kl = - float('inf')
-                while end <= total_obs:
+                for k in range(iters):
+                    sub_batch_size = sum(batch_length[k * self.batch_size : (k+1) * self.batch_size])
+                    end += sub_batch_size
                     critic_values, curr_log_probs, entropy = self.evaluate(batch_obs[start:end], batch_acts[start:end])
 
                     # compute r(theta) * A(t)
@@ -278,8 +281,7 @@ class PPO:
                     actor_losses.append(actor_loss.detach())
                     critic_losses.append(critic_loss.detach())
 
-                    start += self.batch_size
-                    end += self.batch_size
+                    start = end
 
                 self.logger['actor_losses'].append(actor_losses)
                 self.logger['critic_losses'].append(critic_losses)
@@ -333,6 +335,7 @@ class PPO:
         i_so_far = self.logger['iterations_so_far']
         avg_ep_lens = np.mean(self.logger['batch_lengths'])
         avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
+        max_reward = np.max([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
         avg_actor_loss = np.mean([np.mean(losses) for losses in self.logger['actor_losses']])
         avg_critic_loss = np.mean([np.mean(losses) for losses in self.logger['critic_losses']])
 
@@ -352,6 +355,7 @@ class PPO:
         print(f"-------------------- Iteration #{i_so_far} --------------------", file=log_file, flush=True)
         print(f"Average Episodic Length: {avg_ep_lens}", file=log_file, flush=True)
         print(f"Average Episodic Return: {avg_ep_rewards}", file=log_file, flush=True)
+        print(f"Maximum Episodic Return: {max_reward}", file=log_file, flush=True)
         print(f"Average Actor Loss: {avg_actor_loss}", file=log_file, flush=True)
         print(f"Average Critic Loss: {avg_critic_loss}", file=log_file, flush=True)
         print(f"Time steps So Far: {t_so_far}", file=log_file, flush=True)

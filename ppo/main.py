@@ -63,12 +63,15 @@ def test(envs, actor_model):
 
 def main(args):
     hyperparameters = {
-        'episodes_per_batch': 16,
+        'episodes_per_batch': 48,
         'max_time_steps_per_episode': 60,
+        'number_of_training_years': 16,
+        'total_years': 20,
         'gamma': 0.99,
         'n_updates_per_iteration': 2,
+        'batch_size': 16,
         'lr': 1e-4,
-        'clip': 0.2,
+        'clip': 0.8,
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel

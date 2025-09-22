@@ -4,7 +4,7 @@
 #SBATCH --nodes=1
 #SBATCH --tasks-per-node=1
 #SBATCH --cpus-per-task=48
-#SBATCH --mem=48gb
+#SBATCH --mem=96gb
 #SBATCH --time=72:00:00
 #SBATCH --output=Aquacrop_ppo.out
 

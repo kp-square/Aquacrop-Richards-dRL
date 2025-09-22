@@ -1,8 +1,8 @@
 import types
 
-from ppo import PPO
-from eval_policy import eval_policy
-from network import FeedForwardNN
+from .ppo import PPO
+from .eval_policy import eval_policy
+from .network import FeedForwardNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config

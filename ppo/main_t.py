@@ -1,0 +1,105 @@
+import types
+
+from ppo import PPO
+from eval_policy import eval_policy
+from network import FeedForwardNN
+import torch
+import sys
+#from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
+#from aquacrop.aquacrop.utils import prepare_weather, get_filepath
+import argparse
+import gymnasium as gym
+
+def str_to_bool(value: str) -> bool:
+    """Converts a string representation of truth to True or False."""
+    if isinstance(value, bool):  # If already a bool, return it
+        return value
+    if value.lower() in ('yes', 'true', 't', 'y', '1'):
+        return True
+    elif value.lower() in ('no', 'false', 'f', 'n', '0'):
+        return False
+    else:
+        raise argparse.ArgumentTypeError(f"'{value}' is not a valid boolean value. Use 'true' or 'false'.")
+
+
+def train(envs, hyperparameters, actor_model, critic_model):
+    print(f"Training", flush=True)
+
+    model = PPO(policy_class=FeedForwardNN, envs=envs, **hyperparameters)
+
+    if actor_model != '' and critic_model != '':
+        print(f'Loading in {actor_model} and {critic_model}...', flush=True)
+        model.actor.load_state_dict(torch.load(actor_model))
+        model.critic.load_state_dict(torch.load(critic_model))
+        print("Models loaded successfully.", flush=True)
+
+    elif actor_model != '' or critic_model != '':
+        print('Error: either specify both models or none at all!')
+        sys.exit(0)
+
+    else:
+        print(f'Training from scratch.', flush=True)
+
+    model.learn(total_time_steps=1_000_000)
+
+
+def test(envs, actor_model):
+    print(f'Testing {actor_model}', flush=True)
+
+    if actor_model == '':
+        print("No model file specified. Exiting...", flush=True)
+        sys.exit(0)
+
+    env = envs[0]
+
+    obs_dim = env.observation_space.shape[0]
+    act_dim = env.action_space.shape[0]
+
+    policy = FeedForwardNN(obs_dim, act_dim)
+
+    policy.load_state_dict(torch.load(actor_model))
+
+    eval_policy(policy=policy, env=env)
+
+def make_env(seed=None):
+    env = gym.make("Pendulum-v1")
+    if seed is not None:
+        env.reset(seed=seed)
+    return env
+
+
+def main(args):
+    hyperparameters = {
+        'episodes_per_batch': 48,
+        'max_time_steps_per_episode': 200,
+        'number_of_training_years': 16,
+        'total_years': 20,
+        'gamma': 0.9,
+        'n_updates_per_iteration': 10,
+        'batch_size': 16,
+        'lr': 3e-4,
+        'clip': 0.2,
+        'seed': args.seed,
+        'use_richards': args.use_richards,
+        'parallel': args.parallel
+    }
+    envs = [make_env(seed=args.seed+i) for i in range(hyperparameters['episodes_per_batch'])]
+
+    # Train or test, depending on the mode specified
+    if args.mode == 'train':
+        train(envs=envs, hyperparameters=hyperparameters, actor_model=args.actor_model, critic_model=args.critic_model)
+    else:
+        test(envs=envs, actor_model=args.actor_model)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    # mode, actor_model, critic_model, seed
+    parser.add_argument("--mode", type=str, required=False, default='train')
+    parser.add_argument("--actor_model", type=str, required=False, default='')
+    parser.add_argument("--critic_model", type=str, required=False, default='')
+    parser.add_argument("--seed", type=int, required=False, default=142)
+    parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    args = parser.parse_args()
+    main(args)

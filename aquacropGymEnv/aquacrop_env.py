@@ -29,7 +29,7 @@ south_carolina_cotton_config = dict(
     dayshift=1,  # maximum number of days to simulate at start of season (randomly drawn)
     include_rain=True,  # Include rainfall in the simulation
     days_to_irr=3,  # number of days (sim steps) to take between irrigation decisions
-    max_irr=25,  # maximum irrigation depth per event (mm) -  adjust as needed for SC
+    max_irr=25.0,  # maximum irrigation depth per event (mm) -  adjust as needed for SC
     max_irr_season=1500,  # maximum irrigation appl for season (mm) - adjust based on typical SC cotton needs
     irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
@@ -39,7 +39,7 @@ south_carolina_cotton_config = dict(
     fixed_cost=2000,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
-    normalize_obs=False,
+    normalize_obs=True,
     action_set='depth',
     forecast_lead_time=7,  # number of days perfect forecast if using observation set x
     evaluation_run=False,
@@ -223,6 +223,9 @@ class AquaCropEnv(gym.Env):
         self.mean = 0
         self.std = 1
 
+        self.mean = np.array([15.9176, 7.1432, 0.0418, 80.324, 425.4326, 0.6254, 453.5077, 1074.5674, 3.7907, 5.435, 305.7597, 458.5363, 3.7782, 5.4082, 0.2229, 0.2596, 0.1485, 0.369])
+        self.std = np.array([8.7925, 1.6358, 0.1981, 46.6611, 320.2625, 0.3872, 384.7592, 320.2625, 4.5984, 1.1729, 218.8582, 262.2211, 10.4153, 1.6481, 0.4162, 0.4384, 0.3556, 0.4825])
+
         # observation and action sets
 
         if self.observation_set in ['default', ]:
@@ -303,7 +306,8 @@ class AquaCropEnv(gym.Env):
         # remove rainfall from weather if requested
 
         if not self.include_rain:
-            self.model.weather_df[:, 2] = 0
+            # self.model.weather_df[:, 2] = 0
+            self.model.weather_df['Precipitation'].values[:] = 0
 
         # shift the start day of simulation by specified amount
         # default 1

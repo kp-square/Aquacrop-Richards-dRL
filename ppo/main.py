@@ -1,8 +1,8 @@
 import types
 
-from .ppo import PPO
-from .eval_policy import eval_policy
-from .network import FeedForwardNN
+from ppo import PPO
+from eval_policy import eval_policy
+from network import FeedForwardNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -63,15 +63,17 @@ def test(envs, actor_model):
 
 def main(args):
     hyperparameters = {
-        'episodes_per_batch': 48,
+        'episodes_per_batch': 16,
         'max_time_steps_per_episode': 60,
         'number_of_training_years': 16,
         'total_years': 20,
         'gamma': 0.99,
-        'n_updates_per_iteration': 2,
-        'batch_size': 16,
-        'lr': 1e-4,
-        'clip': 0.8,
+        'n_updates_per_iteration': 5,
+        'batch_size': 8,
+        'lr': 1.0e-04,
+        'clip': 0.23,
+        'lamda': 0.98,
+        'ent_coef': 4.50e-04,
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel
@@ -108,8 +110,8 @@ if __name__ == '__main__':
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--actor_model", type=str, required=False, default='')
     parser.add_argument("--critic_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=42)
+    parser.add_argument("--seed", type=int, required=False, default=62)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
-    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
+    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     args = parser.parse_args()
     main(args)

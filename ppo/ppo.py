@@ -91,7 +91,7 @@ class PPO:
         self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
         self.critic_optim = Adam(self.critic.parameters(), lr=self.lr)
 
-        self.cov_var = torch.full(size=(self.action_dim,), fill_value=0.5)
+        self.cov_var = torch.full(size=(self.action_dim,), fill_value=6.0)
         self.covariance_matrix = torch.diag(self.cov_var)
 
         self.logger = {
@@ -158,6 +158,9 @@ class PPO:
         reward_sum = sum([max(rw) for rw in batch_rewards])
         self.logger['batch_rewards'] = batch_rewards
         self.logger['batch_lengths'] = batch_lengths
+        # with open('obs_store.txt', 'a') as f:
+        #     for batch in batch_obs:
+        #         f.writelines(str(np.round(batch.numpy(), 4)))
         return batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go, batch_lengths, batch_vals, batch_done
 
 

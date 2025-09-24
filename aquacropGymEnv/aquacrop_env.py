@@ -27,8 +27,8 @@ south_carolina_cotton_config = dict(
     planting_date='04/02',  # Typical South Carolina cotton planting date (adjust as needed)
     soil='SandyLoam',  # Common soil type for cotton in SC (adjust to specific region if needed)
     dayshift=1,  # maximum number of days to simulate at start of season (randomly drawn)
-    include_rain=True,  # Include rainfall in the simulation
-    days_to_irr=3,  # number of days (sim steps) to take between irrigation decisions
+    include_rain=False,  # Include rainfall in the simulation
+    days_to_irr=7,  # number of days (sim steps) to take between irrigation decisions
     max_irr=25.0,  # maximum irrigation depth per event (mm) -  adjust as needed for SC
     max_irr_season=1500,  # maximum irrigation appl for season (mm) - adjust based on typical SC cotton needs
     irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
@@ -39,7 +39,7 @@ south_carolina_cotton_config = dict(
     fixed_cost=2000,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
-    normalize_obs=True,
+    normalize_obs=False,
     action_set='depth',
     forecast_lead_time=7,  # number of days perfect forecast if using observation set x
     evaluation_run=False,
@@ -226,10 +226,13 @@ class AquaCropEnv(gym.Env):
         self.mean = np.array([15.9176, 7.1432, 0.0418, 80.324, 425.4326, 0.6254, 453.5077, 1074.5674, 3.7907, 5.435, 305.7597, 458.5363, 3.7782, 5.4082, 0.2229, 0.2596, 0.1485, 0.369])
         self.std = np.array([8.7925, 1.6358, 0.1981, 46.6611, 320.2625, 0.3872, 384.7592, 320.2625, 4.5984, 1.1729, 218.8582, 262.2211, 10.4153, 1.6481, 0.4162, 0.4384, 0.3556, 0.4825])
 
+        if not self.include_rain:
+            self.mean = np.array([15.7957, 7.2283, 0.5467, 78.0, 275.0, 0.6138, 437.2339, 1225.0, 0.0, 5.438, 0.0, 446.0766, 0.0, 5.3841, 0.231, 0.2679, 0.1533, 0.3478])
+            self.std = np.array([8.7308, 1.6121, 0.2642, 46.4327, 165.8312, 0.3816, 369.6546, 165.8312, 0.0, 1.1819, 0.0, 259.8382, 0.0, 1.6594, 0.4215, 0.4429, 0.3602, 0.4763])
         # observation and action sets
 
         if self.observation_set in ['default', ]:
-            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(18,), dtype=np.float32)
+            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(7,), dtype=np.float32)
 
         if self.action_set == 'smt4':
             self.action_space = spaces.Box(low=-1., high=1., shape=(4,), dtype=np.float32)
@@ -308,6 +311,7 @@ class AquaCropEnv(gym.Env):
         if not self.include_rain:
             # self.model.weather_df[:, 2] = 0
             self.model.weather_df['Precipitation'].values[:] = 0
+            self.model._weather[:, 2] = 0
 
         # shift the start day of simulation by specified amount
         # default 1
@@ -328,6 +332,9 @@ class AquaCropEnv(gym.Env):
         """
 
         # calculate relative depletion
+        # taw = (th_fc - th_wp) * root_z
+        # if depletion == taw, full stress.
+        # high dep means time for irrigation.
         if InitCond.taw > 0:
             dep = InitCond.depletion / InitCond.taw
         else:
@@ -396,30 +403,42 @@ class AquaCropEnv(gym.Env):
 
         # create observation array
 
-        if self.observation_set in ['default', 'forecast']:
-            obs = np.array([
-                               day,
-                               month,
-                               dep,  # root-zone depletion
-                               InitCond.dap,  # days after planting
-                               InitCond.irr_cum,  # irrigation used so far
-                               InitCond.canopy_cover,
-                               InitCond.biomass,
-                               self.chosen_max_irr_season - InitCond.irr_cum,
-                               # InitCond.GrowthStage,
-                           ]
-                           + [f for f in forecast]
-                           # +[ir for ir in ir_sched]
-                           + [g for g in gs_1h]
+        obs = np.array(
+            [
+                dep,
+                InitCond.dap,
+                InitCond.irr_cum,
+                InitCond.canopy_cover,
+                InitCond.z_root,
+                InitCond.biomass,
+                self.chosen_max_irr_season - InitCond.irr_cum
+            ]
+        )
 
-                           , dtype=np.float32).reshape(-1)
-
-
-        else:
-            assert 1 == 2, 'no obs set'
-
+        # if self.observation_set in ['default', 'forecast']:
+        #     obs = np.array([
+        #                        day,
+        #                        month,
+        #                        dep,  # root-zone depletion
+        #                        InitCond.dap,  # days after planting
+        #                        InitCond.irr_cum,  # irrigation used so far
+        #                        InitCond.canopy_cover,
+        #                        InitCond.biomass,
+        #                        self.chosen_max_irr_season - InitCond.irr_cum,
+        #                        # InitCond.GrowthStage,
+        #                    ]
+        #                    + [f for f in forecast]
+        #                    # +[ir for ir in ir_sched]
+        #                    + [g for g in gs_1h]
+        #
+        #                    , dtype=np.float32).reshape(-1)
+        #
+        #
+        # else:
+        #     assert 1 == 2, 'no obs set'
+        #
         if self.normalize_obs:
-            return (obs - self.mean) / self.std
+            return (obs - self.mean) / (self.std + 1e-9)
         else:
             return obs
 
@@ -438,7 +457,6 @@ class AquaCropEnv(gym.Env):
         # if choosing discrete depths
         terminated, truncated = False, False
         if self.action_set in ['depth_discreet']:
-
             depth = self.action_depths[int(action)]
 
             self.model._param_struct.IrrMngt.depth = depth
@@ -446,7 +464,6 @@ class AquaCropEnv(gym.Env):
         # if making binary yes/no irrigation decisions
 
         elif self.action_set in ['binary']:
-
             if action == 1:
                 depth = self.max_irr  # apply max irr
             else:
@@ -457,7 +474,6 @@ class AquaCropEnv(gym.Env):
         # if spefiying depth from continuous range
 
         elif self.action_set in ['depth']:
-
             depth = np.clip(action[0], 0, self.max_irr)
             self.model._param_struct.IrrMngt.depth = depth
 

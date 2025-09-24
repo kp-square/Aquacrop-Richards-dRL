@@ -2,7 +2,7 @@ import numpy as np
 
 def find_mean_and_std():
 
-    with open('obs_store.txt', 'r') as f:
+    with open('obs_store_no_rain.txt', 'r') as f:
         data = f.read()
     data_s = data.split('[')
 

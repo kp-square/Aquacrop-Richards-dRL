@@ -66,7 +66,7 @@ def worker_unpacker(params):
 
 
 class PPO:
-    def __init__(self, policy_class, envs, **hyperparameters):
+    def __init__(self, policy_class, critic_class, envs, **hyperparameters):
         assert (type(envs[0].observation_space) is gym.spaces.Box)
         assert (type(envs[0].action_space) is gym.spaces.Box)
         self.parallel = False
@@ -86,12 +86,12 @@ class PPO:
         self.action_dim = envs[0].action_space.shape[0]
 
         self.actor = policy_class(self.obs_dim, self.action_dim)  # predicts action probability
-        self.critic = policy_class(self.obs_dim, 1)  # evaluates the action
+        self.critic = critic_class(self.obs_dim, 1)  # evaluates the action
 
         self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
         self.critic_optim = Adam(self.critic.parameters(), lr=self.lr)
 
-        self.cov_var = torch.full(size=(self.action_dim,), fill_value=6.0)
+        self.cov_var = torch.full(size=(self.action_dim,), fill_value=0.5)
         self.covariance_matrix = torch.diag(self.cov_var)
 
         self.logger = {
@@ -158,9 +158,9 @@ class PPO:
         reward_sum = sum([max(rw) for rw in batch_rewards])
         self.logger['batch_rewards'] = batch_rewards
         self.logger['batch_lengths'] = batch_lengths
-        # with open('obs_store.txt', 'a') as f:
-        #     for batch in batch_obs:
-        #         f.writelines(str(np.round(batch.numpy(), 4)))
+        with open('obs_store_no_rain.txt', 'a') as f:
+            for batch in batch_obs:
+                f.writelines(str(np.round(batch.numpy(), 4)))
         return batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go, batch_lengths, batch_vals, batch_done
 
 

@@ -15,6 +15,7 @@ from aquacrop.aquacrop import AquaCropModel, SoilGeorgia, Crop, InitialWaterCont
 from aquacrop.aquacrop.entities.irrigationManagement import IrrigationManagement
 from aquacrop.aquacrop.entities.co2 import CO2
 from aquacrop.aquacrop.utils.custom_exceptions import InvalidTexture
+from .running_mean_std import RunningMeanStd
 #from aquacrop.simulation_script import get_crop_params, discretize_soil_texture, define_soil
 
 south_carolina_cotton_config = dict(
@@ -27,7 +28,7 @@ south_carolina_cotton_config = dict(
     planting_date='04/02',  # Typical South Carolina cotton planting date (adjust as needed)
     soil='SandyLoam',  # Common soil type for cotton in SC (adjust to specific region if needed)
     dayshift=1,  # maximum number of days to simulate at start of season (randomly drawn)
-    include_rain=False,  # Include rainfall in the simulation
+    include_rain=True,  # Include rainfall in the simulation
     days_to_irr=7,  # number of days (sim steps) to take between irrigation decisions
     max_irr=25.0,  # maximum irrigation depth per event (mm) -  adjust as needed for SC
     max_irr_season=1500,  # maximum irrigation appl for season (mm) - adjust based on typical SC cotton needs
@@ -35,12 +36,13 @@ south_carolina_cotton_config = dict(
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
     crop_price=1320.,  # $/ton - Example cotton price (adjust to current market price)
-    irrigation_cost=1.2,  # $/ha-mm - Example cost (adjust to local SC costs)
+    irrigation_cost=3.2,  # $/ha-mm - Example cost (adjust to local SC costs)
     fixed_cost=2000,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
-    normalize_obs=False,
-    action_set='depth',
+    normalize_obs=True,
+    normalize_reward=True,
+    action_set='depth_discreet',
     forecast_lead_time=7,  # number of days perfect forecast if using observation set x
     evaluation_run=False,
     CO2conc=400, # Georgia CO2 concentration
@@ -178,6 +180,7 @@ class AquaCropEnv(gym.Env):
         self.CO2conc = CO2(config["CO2conc"])
         self.observation_set = config["observation_set"]
         self.normalize_obs = config["normalize_obs"]
+        self.normalize_reward = config["normalize_reward"]
         self.action_set = config["action_set"]
         self.forecast_lead_time = config["forecast_lead_time"]
 
@@ -217,19 +220,20 @@ class AquaCropEnv(gym.Env):
         #     self.soil = soil
 
         self.tsteps = 0
-
+        self.cumulative_reward = 0
         # observation normalization
 
         self.mean = 0
         self.std = 1
 
-        self.mean = np.array([15.9176, 7.1432, 0.0418, 80.324, 425.4326, 0.6254, 453.5077, 1074.5674, 3.7907, 5.435, 305.7597, 458.5363, 3.7782, 5.4082, 0.2229, 0.2596, 0.1485, 0.369])
-        self.std = np.array([8.7925, 1.6358, 0.1981, 46.6611, 320.2625, 0.3872, 384.7592, 320.2625, 4.5984, 1.1729, 218.8582, 262.2211, 10.4153, 1.6481, 0.4162, 0.4384, 0.3556, 0.4825])
 
-        if not self.include_rain:
-            self.mean = np.array([15.7957, 7.2283, 0.5467, 78.0, 275.0, 0.6138, 437.2339, 1225.0, 0.0, 5.438, 0.0, 446.0766, 0.0, 5.3841, 0.231, 0.2679, 0.1533, 0.3478])
-            self.std = np.array([8.7308, 1.6121, 0.2642, 46.4327, 165.8312, 0.3816, 369.6546, 165.8312, 0.0, 1.1819, 0.0, 259.8382, 0.0, 1.6594, 0.4215, 0.4429, 0.3602, 0.4763])
-        # observation and action sets
+        # self.mean = np.array([15.9176, 7.1432, 0.0418, 80.324, 425.4326, 0.6254, 453.5077, 1074.5674, 3.7907, 5.435, 305.7597, 458.5363, 3.7782, 5.4082, 0.2229, 0.2596, 0.1485, 0.369])
+        # self.std = np.array([8.7925, 1.6358, 0.1981, 46.6611, 320.2625, 0.3872, 384.7592, 320.2625, 4.5984, 1.1729, 218.8582, 262.2211, 10.4153, 1.6481, 0.4162, 0.4384, 0.3556, 0.4825])
+        #
+        # if not self.include_rain:
+        #     self.mean = np.array([15.7957, 7.2283, 0.5467, 78.0, 275.0, 0.6138, 437.2339, 1225.0, 0.0, 5.438, 0.0, 446.0766, 0.0, 5.3841, 0.231, 0.2679, 0.1533, 0.3478])
+        #     self.std = np.array([8.7308, 1.6121, 0.2642, 46.4327, 165.8312, 0.3816, 369.6546, 165.8312, 0.0, 1.1819, 0.0, 259.8382, 0.0, 1.6594, 0.4215, 0.4429, 0.3602, 0.4763])
+        # # observation and action sets
 
         if self.observation_set in ['default', ]:
             self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(7,), dtype=np.float32)
@@ -248,6 +252,12 @@ class AquaCropEnv(gym.Env):
             self.action_depths = [0, self.max_irr]
             self.action_space = spaces.Discrete(len(self.action_depths))
 
+        self.normalize_obs_obj = RunningMeanStd(shape=self.observation_space.shape)
+        self.normalize_reward_obj = RunningMeanStd(shape=(1,))
+        self.discounted_reward = 0
+
+
+
     def states(self):
         return dict(type='float', shape=(self.observation_space.shape[0],))
 
@@ -260,7 +270,7 @@ class AquaCropEnv(gym.Env):
         """
         self.tsteps = 0
         self.wdf = self.gendf
-        self.np_random, seed = seeding.np_random(seed)
+        self.np_random, seed = seeding.np_random()
         if not self.eval:
             if options is not None:
                 self.simcalyear = self.year1 + options.get('idx_year', 0)
@@ -268,12 +278,11 @@ class AquaCropEnv(gym.Env):
                 self.simcalyear = int(self.np_random.integers(self.year1, self.year2 + 1))
             self.chosen = self.simcalyear
 
-
         else:
             # simulate the specified year in evaluation mode
             self.chosen = self.year2 + 1
             self.simcalyear = self.chosen
-        print(self.simcalyear)
+        # print(self.simcalyear)
         # irrigation cap
 
         if isinstance(self.max_irr_season, list):
@@ -322,6 +331,7 @@ class AquaCropEnv(gym.Env):
 
         # store irrigation events
         self.irr_sched = []
+
 
         return self.get_obs(self.model._init_cond), dict()
 
@@ -438,7 +448,8 @@ class AquaCropEnv(gym.Env):
         #     assert 1 == 2, 'no obs set'
         #
         if self.normalize_obs:
-            return (obs - self.mean) / (self.std + 1e-9)
+            self.normalize_obs_obj.update(obs)
+            return np.clip((obs - self.normalize_obs_obj.mean) / np.sqrt(self.normalize_obs_obj.var + 1e-9), -10.0, 10.0)
         else:
             return obs
 
@@ -453,7 +464,7 @@ class AquaCropEnv(gym.Env):
         calculate and return profit at end of season in terms of thousands
 
         """
-
+        step_reward = 0.0
         # if choosing discrete depths
         terminated, truncated = False, False
         if self.action_set in ['depth_discreet']:
@@ -485,10 +496,8 @@ class AquaCropEnv(gym.Env):
 
         start_day = self.model._init_cond.dap
 
-        before_biomass = self.model._init_cond.biomass
-        before_irr = self.model._init_cond.irr_cum
-
-        daily_reward = 0
+        step_reward -= self.model._param_struct.IrrMngt.depth * self.IRRIGATION_COST
+        self.cumulative_reward += step_reward
 
         for i in range(self.days_to_irr):
 
@@ -534,14 +543,6 @@ class AquaCropEnv(gym.Env):
                 # end of season
                 break
 
-            after_biomass = self.model._init_cond.biomass
-            after_irr = self.model._init_cond.irr_cum
-
-            biomass_change = max(0, after_biomass)
-            irr_change = max(0, after_irr - before_irr)
-
-            # daily_reward += (
-            #             self.BIOMASS_SHAPING_WEIGHT * biomass_change - self.IRRIGATION_SHAPING_PENALTY * irr_change)
 
         done = self.model._clock_struct.model_is_finished
 
@@ -554,25 +555,30 @@ class AquaCropEnv(gym.Env):
             self.tsteps += 1
 
             # calculate profit
-            end_reward = (self.CROP_PRICE * self.model._outputs.final_stats['Dry yield (tonne/ha)'].mean()
-                          - self.IRRIGATION_COST * self.model._outputs.final_stats['Seasonal irrigation (mm)'].mean()
-                          - self.FIXED_COST)
-
+            end_reward = (self.CROP_PRICE * self.model._outputs.final_stats['Dry yield (tonne/ha)'].mean() - self.FIXED_COST)
+            self.cumulative_reward += end_reward
             # keep track of best rewards in each season
-            rew = end_reward - self.best[self.chosen - self.sim_start_year]
+            rew = self.cumulative_reward - self.best[self.chosen - self.sim_start_year]
+
             if rew > 0:
                 self.best[self.chosen - self.sim_start_year] = end_reward
             if self.tsteps % 100 == 0:
                 self.total_best = self.best * 1
                 # print(self.chosen,self.tsteps,self.best[:self.year2].mean())
-
+            reward = self.cumulative_reward
+            self.cumulative_reward = 0.0
             # scale reward
-            if self.eval:
-                reward = end_reward * 1000
-            else:
-                reward = end_reward
+            # if self.eval:
+            #     reward = end_reward * 1000
+            # else:
+            #     reward = end_reward
+        else:
+            reward = step_reward
 
-        return next_obs, reward / 1000, terminated, truncated, dict()
+        if self.normalize_reward:
+            reward = reward/1000
+
+        return next_obs, reward, terminated, truncated, dict()
 
     def get_mean_std(self, num_reps):
         """

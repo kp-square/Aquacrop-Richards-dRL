@@ -36,6 +36,6 @@ class ActorFeedForwardNN(nn.Module):
 
         out = relu(self.layer1(obs))
         out = relu(self.layer2(out))
-        out = tanh(self.layer3(out))
+        out = self.layer3(out)
 
         return out

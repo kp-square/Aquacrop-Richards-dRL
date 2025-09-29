@@ -10,16 +10,28 @@ import hashlib
 from multiprocessing import get_context
 ctx = get_context('spawn')
 
-def get_action(actor, obs, covariance_matrix, deterministic = False):
-    mean = actor(obs)
-    dist = MultivariateNormal(mean, covariance_matrix)
-    action = dist.sample()
-    log_prob = dist.log_prob(action)
+def get_action(actor, obs, covariance_matrix, deterministic = False, action_space_type='Box'):
+    if action_space_type == 'Box':
+        mean = actor(obs)
+        dist = MultivariateNormal(mean, covariance_matrix)
+        action = dist.sample()
+        log_prob = dist.log_prob(action)
+        entropy = dist.entropy()
 
-    if deterministic:
-        return mean.detach().numpy(), 1.0
+        if deterministic:
+            return mean.detach().numpy(), 1.0, 0.0
 
-    return action.detach().numpy(), log_prob.detach()
+    else:
+        logits = actor(obs)
+        dist = torch.distributions.Categorical(logits=logits)
+        action = dist.sample()
+        log_prob = dist.log_prob(action)
+        entropy = dist.entropy()
+
+        if deterministic:
+            return logits.detach().numpy(), 1.0, 0.0
+
+    return action.detach().numpy(), log_prob.detach(), entropy.detach()
 
 
 def run_episode_and_get_results(env, actor, critic, num, covariance_matrix, max_time_steps_per_episode, seed, deterministic):
@@ -34,19 +46,19 @@ def run_episode_and_get_results(env, actor, critic, num, covariance_matrix, max_
     # hashes = [hashlib.md5(p.numpy().tobytes()).hexdigest() for p in actor.state_dict().values()]
     # checksum = hashlib.md5("".join(hashes).encode()).hexdigest()
     # print(f'Worker {num} model checksum: {checksum}')
-
+    action_type = 'Box' if type(env.action_space) is gym.spaces.Box else 'Discrete'
     for ep_t in range(max_time_steps_per_episode):
         ep_obs.append(obs)
         with torch.no_grad():
-            action, log_probs = get_action(actor, obs, covariance_matrix, deterministic)
-            val = critic(obs)
+            action, log_probs, _ = get_action(actor, obs, covariance_matrix, deterministic, action_type)
+            val = critic(obs).squeeze(-1)
         obs, rewards, terminated, truncated, _ = env.step(action)
         done = terminated or truncated
         ep_dones.append(done)
         ep_rewards.append(rewards)
         ep_acts.append(action)
         ep_log_probs.append(log_probs)
-        ep_vals.append(val.detach().flatten())
+        ep_vals.append(val.item())
         if done:
             ep_done = True
             break
@@ -68,7 +80,7 @@ def worker_unpacker(params):
 class PPO:
     def __init__(self, policy_class, critic_class, envs, **hyperparameters):
         assert (type(envs[0].observation_space) is gym.spaces.Box)
-        assert (type(envs[0].action_space) is gym.spaces.Box)
+        assert (type(envs[0].action_space) is gym.spaces.Box or type(envs[0].action_space) is gym.spaces.Discrete)
         self.parallel = False
         self.use_richards = False
 
@@ -83,8 +95,11 @@ class PPO:
 
         self.envs = envs
         self.obs_dim = envs[0].observation_space.shape[0]
-        self.action_dim = envs[0].action_space.shape[0]
-
+        if type(envs[0].action_space) is gym.spaces.Box:
+            self.action_dim = envs[0].action_space.shape[0]
+        else:
+            self.action_dim = envs[0].action_space.n
+        self.action_space_type = 'Box' if type(envs[0].action_space) is gym.spaces.Box else 'Discrete'
         self.actor = policy_class(self.obs_dim, self.action_dim)  # predicts action probability
         self.critic = critic_class(self.obs_dim, 1)  # evaluates the action
 
@@ -166,24 +181,29 @@ class PPO:
 
     def calculate_gae(self, rewards, values, dones):
         batch_advantages = []
+        targets = []
 
         for ep_reward, ep_vals, ep_dones in zip(rewards, values, dones):
             advantages = []
+            target = []
             last_adv = 0
 
             for t in reversed(range(len(ep_reward))):
-                if t+1 < len(ep_reward):
-                    delta = ep_reward[t] + self.gamma * ep_vals[t+1] * (1- ep_dones[t+1]) - ep_vals[t]
+                if not ep_dones[t]:
+                    delta = ep_reward[t] + self.gamma * ep_vals[t+1] - ep_vals[t]
                 else:
                     delta = ep_reward[t] - ep_vals[t]
 
-                advantage = delta + self.gamma * self.lamda * (1- ep_dones[t]) * last_adv
+                advantage = delta + self.gamma * self.lamda * (1 - ep_dones[t]) * last_adv
                 last_adv = advantage
                 advantages.insert(0, advantage)
+                target.insert(0, advantage + ep_vals[t])
 
+            targets.extend(target)
             batch_advantages.extend(advantages)
 
-        return torch.tensor(batch_advantages, dtype=torch.float)
+        return torch.tensor(batch_advantages, dtype=torch.float), torch.tensor(targets, dtype=torch.float)
+
 
     def compute_rewards_to_go(self, batch_rewards):
         batch_rewards_to_go = []
@@ -210,11 +230,18 @@ class PPO:
     def evaluate(self, batch_obs, batch_acts):
         critic_values = self.critic(batch_obs).squeeze()
 
-        mean = self.actor(batch_obs)
-        dist = MultivariateNormal(mean, self.covariance_matrix)
-        log_probs = dist.log_prob(batch_acts)
+        if self.action_space_type == 'Box':
+            mean = self.actor(batch_obs)
+            dist = MultivariateNormal(mean, self.covariance_matrix)
+            log_prob = dist.log_prob(batch_acts)
+            entropy = dist.entropy()
+        else:
+            logits = self.actor(batch_obs)
+            dist = torch.distributions.Categorical(logits=logits)
+            log_prob = dist.log_prob(batch_acts)
+            entropy = dist.entropy()
 
-        return critic_values, log_probs, dist.entropy()
+        return critic_values, log_prob, entropy
 
     def learn(self, total_time_steps):
 
@@ -239,7 +266,7 @@ class PPO:
 
             # critic_values, _ = self.evaluate(batch_obs, batch_acts)
             # advantages = batch_rewards_to_go - critic_values.detach()
-            advantages = self.calculate_gae(batch_rewards, batch_vals, batch_dones)
+            advantages, targets = self.calculate_gae(batch_rewards, batch_vals, batch_dones)
 
             # normalize the advantages
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-10)
@@ -268,19 +295,19 @@ class PPO:
                     surr2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * advantages[start:end]
 
                     actor_loss = -torch.min(surr1, surr2).mean()
-                    critic_loss = torch.nn.MSELoss()(critic_values, batch_rewards_to_go[start:end])
+                    critic_loss = torch.nn.MSELoss()(critic_values, targets[start:end])
 
                     entropy_loss = entropy.mean()
                     actor_loss = actor_loss - self.ent_coef * entropy_loss
 
                     self.actor_optim.zero_grad()
-                    actor_loss.backward(retain_graph=True)
-                    torch.nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
+                    actor_loss.backward()
+                    #torch.nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
                     self.actor_optim.step()
 
                     self.critic_optim.zero_grad()
-                    critic_loss.backward(retain_graph=True)
-                    torch.nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
+                    critic_loss.backward()
+                    #torch.nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
                     self.critic_optim.step()
 
                     actor_losses.append(actor_loss.detach())

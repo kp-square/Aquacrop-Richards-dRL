@@ -22,31 +22,79 @@ import os
 import glob
 import pandas as pd
 import matplotlib.pyplot as plt
+import numpy as np
 
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.logger import configure
 
-from stable_baselines3.common.vec_env import DummyVecEnv
-from stable_baselines3.common.callbacks import EvalCallback
+from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+from stable_baselines3.common.callbacks import EvalCallback, BaseCallback
+
+
+class RewardLoggingCallback(BaseCallback):
+    def __init__(self, agent_name, output_dir, verbose=0, num_intervals=100):
+        super(RewardLoggingCallback, self).__init__(verbose)
+        self.agent_name = agent_name
+        self.output_dir = output_dir
+        self.num_intervals = num_intervals
+        self.episode_rewards = []
+        self.current_episode_rewards = []
+        self.total_steps = 0
+
+    def _on_step(self) -> bool:
+        reward = self.locals['rewards'][0]
+        self.current_episode_rewards.append(reward)
+        self.total_steps += 1
+
+        if 'dones' in self.locals and any(self.locals['dones']):
+            total_reward = np.sum(self.current_episode_rewards)
+            self.episode_rewards.append(total_reward)
+            self.current_episode_rewards = []
+        return True
+
+    def _on_training_end(self):
+        if self.episode_rewards:
+            final_mean_reward = np.mean(self.episode_rewards)
+            final_std_reward = np.std(self.episode_rewards)
+            print(f"Training finished for {self.agent_name}. Final mean reward: {final_mean_reward}, Final reward std: {final_std_reward}")
+        self.plot_rewards()
+
+    def plot_rewards(self):
+        rewards = np.array(self.episode_rewards)
+        if len(rewards) >= self.num_intervals:
+            interval_size = len(rewards) // self.num_intervals
+            avg_rewards = np.array([
+                np.mean(rewards[i * interval_size:(i + 1) * interval_size])
+                for i in range(self.num_intervals)
+            ])
+            x = np.arange(self.num_intervals) * interval_size
+            plt.figure(figsize=(10, 5))
+            plt.plot(x, avg_rewards, marker='o')
+            plt.xlabel('Episodes')
+            plt.ylabel('Average Total Reward')
+            plt.grid(True)
+            plt.savefig(os.path.join(self.output_dir, f'reward_plot_{self.agent_name}.png'), format='png', dpi=300)
+            plt.close()
+        else:
+            x = np.arange(len(rewards))
+            plt.figure(figsize=(10, 5))
+            plt.plot(x, rewards, marker='o')
+            plt.xlabel('Episodes')
+            plt.ylabel('Total Reward')
+            plt.grid(True)
+            plt.savefig(os.path.join(self.output_dir, f'reward_plot_{self.agent_name}.png'), format='png', dpi=300)
+            plt.close()
 
 
 def make_vec_env_from_list(envs, idx_years, log_dir=None):
     """Wrap each env in Monitor and return a DummyVecEnv.
     If log_dir is provided, Monitor will write per-env monitor files there.
     """
-    callables = []
-    for i, e in enumerate(envs):
-        if log_dir:
-            os.makedirs(log_dir, exist_ok=True)
-            filename = os.path.join(log_dir, f"monitor_{i}.csv")
-            # ensure each callable binds its own e and filename
-            callables.append((lambda env=e, fn=filename: Monitor(env, filename=fn)))
-        else:
-            callables.append((lambda env=e: env))
-    dummy_vecs = DummyVecEnv(callables)
-    env_options = [{"idx_year": idx_years[i % len(idx_years)]} for i in range(len(envs))]
-    dummy_vecs.set_options(env_options)
-    return dummy_vecs
+    train_env = DummyVecEnv([lambda e=env: Monitor(e) for env in envs])
+    train_env = VecNormalize(train_env, norm_obs=True, norm_reward=True)
+    #env_options = [{"idx_year": idx_years[i % len(idx_years)]} for i in range(len(envs))]
+    #train_env.set_options(env_options)
+    return train_env
 
 
 def train(train_envs, val_envs, hyperparameters, actor_model='', critic_model='', log_dir="logs/ppo_run"):
@@ -56,42 +104,46 @@ def train(train_envs, val_envs, hyperparameters, actor_model='', critic_model=''
     # new_logger = configure(folder=log_dir, format_strings=["stdout", "csv"])
     number_of_training_years = hyperparameters['number_of_training_years']
     total_years = hyperparameters['total_years']
+
+    train_timesteps = hyperparameters['train_timesteps']
+
+    model_name = f"ppo_model_{train_timesteps}"
+    log_dir = os.path.join("logs/ppo_run", f"tensorboard_logs_{train_timesteps}")
+    os.makedirs(log_dir, exist_ok=True)
     # Make vec envs with Monitor writing into log_dir
     train_vec_env = make_vec_env_from_list(train_envs, range(number_of_training_years),  log_dir="logs/ppo_run")
-    val_vec_env = make_vec_env_from_list(val_envs, range(number_of_training_years, total_years), log_dir="logs/ppo_eval")
+    # val_vec_env = make_vec_env_from_list(val_envs, range(number_of_training_years, total_years), log_dir="logs/ppo_eval")
+
+    ppo_reward_logging_callback = RewardLoggingCallback(
+        agent_name=model_name,
+        output_dir=log_dir,
+        num_intervals=100
+    )
+
     # create model and attach new logger
     model = PPO(policy="MlpPolicy",
                 env=train_vec_env,
                 learning_rate=hyperparameters.get('lr', 1e-4),
-                n_steps=hyperparameters.get('max_time_steps_per_episode', 2048),
-                batch_size=min(54*8, hyperparameters.get('max_time_steps_per_episode', 2048) * hyperparameters.get(
-                    'episodes_per_batch', 1)),
+                n_steps=hyperparameters.get('max_time_steps', 1024),
+                batch_size=512,
                 n_epochs=hyperparameters.get('n_updates_per_iteration', 10),
                 gamma=hyperparameters.get('gamma', 0.99),
                 clip_range=hyperparameters.get('clip', 0.2),
                 seed=hyperparameters.get('seed', None),
                 verbose=1,
-                policy_kwargs=default_policy_kwargs,
+                ent_coef=hyperparameters.get('ent_coef', 4.50e-04),
                 tensorboard_log=log_dir)
-
-    #model.set_logger(new_logger)
 
     # (Optional) load an existing SB3 model (single file)
     if actor_model != '' and critic_model == '':
         try:
             print(f"Loading SB3 model from {actor_model} ...", flush=True)
             model = PPO.load(actor_model, env=train_vec_env)
-            #model.set_logger(new_logger)
             print("Loaded SB3 model.", flush=True)
         except Exception as e:
             print(f"Could not load SB3 model {actor_model}: {e}. Training from scratch.", flush=True)
 
-    # train
-
-    total_timesteps = int(10_000)
-    eval_callback = EvalCallback(val_vec_env, best_model_save_path='logs/ppo_eval', log_path='logs/ppo_eval', n_eval_episodes=4,  eval_freq=4800, verbose=1)
-
-    model.learn(total_timesteps=total_timesteps, callback=eval_callback)
+    model.learn(total_timesteps=train_timesteps, callback=ppo_reward_logging_callback)
 
     # save model
     try:
@@ -103,21 +155,21 @@ def train(train_envs, val_envs, hyperparameters, actor_model='', critic_model=''
     return model
 
 
-
 def main(args):
     hyperparameters = {
-        'episodes_per_batch': 3,
+        'episodes_per_batch': 2,
         'validation_batch': 2,
         'number_of_training_years': 16,
         'total_years': 20,
-        'max_time_steps_per_episode': 60,
+        'max_time_steps': 64,
         'gamma': 0.99,
-        'n_updates_per_iteration': 2,
+        'n_updates_per_iteration': 10,
         'lr': 3e-4,
         'clip': 0.2,
         'seed': args.seed,
         'use_richards': args.use_richards,
-        'parallel': args.parallel
+        'parallel': args.parallel,
+        'train_timesteps': 50000
     }
     use_richards = args.use_richards
 

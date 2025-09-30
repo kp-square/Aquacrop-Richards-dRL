@@ -2,12 +2,13 @@ import types
 
 from ppo import PPO
 from eval_policy import eval_policy
-from network import FeedForwardNN
+from network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
 import argparse
+import gymnasium as gym
 
 def str_to_bool(value: str) -> bool:
     """Converts a string representation of truth to True or False."""
@@ -23,8 +24,12 @@ def str_to_bool(value: str) -> bool:
 
 def train(envs, hyperparameters, actor_model, critic_model):
     print(f"Training", flush=True)
-
-    model = PPO(policy_class=FeedForwardNN, envs=envs, **hyperparameters)
+    action_space_type = 'Box' if type(envs[0].action_space) is gym.spaces.Box else 'Discrete'
+    if action_space_type == 'Discrete':
+        model = PPO(policy_class=ActorFeedForwardDiscreteNN, critic_class=CriticFeedForwardNN, envs=envs, **hyperparameters)
+    else:
+        model = PPO(policy_class=ActorFeedForwardContNN, critic_class=CriticFeedForwardNN, envs=envs,
+                    **hyperparameters)
 
     if actor_model != '' and critic_model != '':
         print(f'Loading in {actor_model} and {critic_model}...', flush=True)
@@ -39,7 +44,7 @@ def train(envs, hyperparameters, actor_model, critic_model):
     else:
         print(f'Training from scratch.', flush=True)
 
-    model.learn(total_time_steps=2_000_000)
+    model.learn(total_time_steps=50_000)
 
 
 def test(envs, actor_model):
@@ -54,7 +59,7 @@ def test(envs, actor_model):
     obs_dim = env.observation_space.shape[0]
     act_dim = env.action_space.shape[0]
 
-    policy = FeedForwardNN(obs_dim, act_dim)
+    policy = ActorFeedForwardContNN(obs_dim, act_dim)
 
     policy.load_state_dict(torch.load(actor_model))
 
@@ -64,7 +69,7 @@ def test(envs, actor_model):
 def main(args):
     hyperparameters = {
         'episodes_per_batch': 16,
-        'max_time_steps_per_episode': 60,
+        'max_time_steps_per_episode': 30,
         'number_of_training_years': 16,
         'total_years': 20,
         'gamma': 0.99,
@@ -110,8 +115,8 @@ if __name__ == '__main__':
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--actor_model", type=str, required=False, default='')
     parser.add_argument("--critic_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=62)
+    parser.add_argument("--seed", type=int, required=False, default=66)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
-    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     args = parser.parse_args()
     main(args)

@@ -44,7 +44,7 @@ def train(envs, hyperparameters, actor_model, critic_model):
     else:
         print(f'Training from scratch.', flush=True)
 
-    model.learn(total_time_steps=50_000)
+    model.learn(total_time_steps=2_000_000)
 
 
 def test(envs, actor_model):
@@ -84,6 +84,8 @@ def main(args):
         'parallel': args.parallel
     }
     use_richards = args.use_richards
+    action_set = args.action_set
+    assert(action_set in ['depth', 'binary', 'depth_discreet'])
 
     if use_richards:
         weather_file_path = get_filepath('all_georgia_climate_hourly_rh.txt')
@@ -96,6 +98,7 @@ def main(args):
     config = south_carolina_cotton_config.copy()
     config['gendf'] = weather_df
     config['use_richards'] = use_richards
+    config['action_set'] = action_set
 
     print("Creating AquaCrop environment...")
     envs = []
@@ -118,5 +121,6 @@ if __name__ == '__main__':
     parser.add_argument("--seed", type=int, required=False, default=66)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
+    parser.add_argument("--action_set", type=str, required=False, default='depth')
     args = parser.parse_args()
     main(args)

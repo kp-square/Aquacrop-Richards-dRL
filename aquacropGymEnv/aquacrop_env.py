@@ -36,13 +36,13 @@ south_carolina_cotton_config = dict(
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
     crop_price=1320.,  # $/ton - Example cotton price (adjust to current market price)
-    irrigation_cost=3.2,  # $/ha-mm - Example cost (adjust to local SC costs)
+    irrigation_cost=1.2,  # $/ha-mm - Example cost (adjust to local SC costs)
     fixed_cost=2000,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
     normalize_obs=True,
     normalize_reward=True,
-    action_set='depth_discreet',
+    action_set='depth',
     forecast_lead_time=7,  # number of days perfect forecast if using observation set x
     evaluation_run=False,
     CO2conc=400, # Georgia CO2 concentration
@@ -485,7 +485,7 @@ class AquaCropEnv(gym.Env):
         # if spefiying depth from continuous range
 
         elif self.action_set in ['depth']:
-            depth = np.clip(action[0], 0, self.max_irr)
+            depth = np.clip(action[0]*self.max_irr, 0, self.max_irr)
             self.model._param_struct.IrrMngt.depth = depth
 
         # if deciding on soil-moisture targets

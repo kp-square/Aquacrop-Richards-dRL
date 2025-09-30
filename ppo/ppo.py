@@ -10,10 +10,11 @@ import hashlib
 from multiprocessing import get_context
 ctx = get_context('spawn')
 
-def get_action(actor, obs, covariance_matrix, deterministic = False, action_space_type='Box'):
+def get_action(actor, obs, deterministic = False, action_space_type='Box'):
     if action_space_type == 'Box':
-        mean = actor(obs)
-        dist = MultivariateNormal(mean, covariance_matrix)
+        mean, std = actor(obs)
+        #covariance_matrix = torch.diag(std**2)
+        dist = torch.distributions.Normal(mean, std)
         action = dist.sample()
         log_prob = dist.log_prob(action)
         entropy = dist.entropy()
@@ -34,7 +35,7 @@ def get_action(actor, obs, covariance_matrix, deterministic = False, action_spac
     return action.detach().numpy(), log_prob.detach(), entropy.detach()
 
 
-def run_episode_and_get_results(env, actor, critic, num, covariance_matrix, max_time_steps_per_episode, seed, deterministic):
+def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_episode, seed, deterministic):
     obs, _ = env.reset(options={'idx_year': num}, seed=num + seed)
     done = False
     ep_obs = []
@@ -50,7 +51,7 @@ def run_episode_and_get_results(env, actor, critic, num, covariance_matrix, max_
     for ep_t in range(max_time_steps_per_episode):
         ep_obs.append(obs)
         with torch.no_grad():
-            action, log_probs, _ = get_action(actor, obs, covariance_matrix, deterministic, action_type)
+            action, log_probs, _ = get_action(actor, obs, deterministic, action_type)
             val = critic(obs).squeeze(-1)
         obs, rewards, terminated, truncated, _ = env.step(action)
         done = terminated or truncated
@@ -108,6 +109,7 @@ class PPO:
 
         self.cov_var = torch.full(size=(self.action_dim,), fill_value=0.5)
         self.covariance_matrix = torch.diag(self.cov_var)
+        self.counter = 0
 
         self.logger = {
             'delta_t': time.time_ns(),
@@ -127,13 +129,14 @@ class PPO:
         batch_lengths = []
         batch_done = []
         batch_vals = []
-        without_replacement = [ i % self.number_of_training_years for i in (range(self.episodes_per_batch))]
+        without_replacement = [i % self.number_of_training_years for i in (range(self.episodes_per_batch))]
+        random.seed(self.counter)
         random.shuffle(without_replacement)
         params = []
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
-                    (self.envs[_num], self.actor, self.critic, _num, self.covariance_matrix, self.max_time_steps_per_episode, self.seed + i, self.deterministic))
+                    (self.envs[_num], self.actor, self.critic, _num, self.max_time_steps_per_episode, self.seed + i, self.deterministic))
             try:
                 with ProcessPoolExecutor(mp_context=ctx) as executor:
                     # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
@@ -154,7 +157,6 @@ class PPO:
             for i,_num in enumerate(without_replacement):
                 ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals = run_episode_and_get_results(self.envs[_num],
                                                                                                    self.actor, self.critic, _num,
-                                                                                                   self.covariance_matrix,
                                                                                                    self.max_time_steps_per_episode,
                                                                                                    self.seed+i, self.deterministic)
                 batch_obs.extend(ep_obs)
@@ -231,8 +233,9 @@ class PPO:
         critic_values = self.critic(batch_obs).squeeze()
 
         if self.action_space_type == 'Box':
-            mean = self.actor(batch_obs)
-            dist = MultivariateNormal(mean, self.covariance_matrix)
+            mean, std = self.actor(batch_obs)
+            #covariance_matrix = torch.diag(std**2)
+            dist = torch.distributions.Normal(mean, std)
             log_prob = dist.log_prob(batch_acts)
             entropy = dist.entropy()
         else:
@@ -250,7 +253,6 @@ class PPO:
 
         time_steps_so_far = 0
         iterations_so_far = 0
-
         # Training Loop
         while time_steps_so_far < total_time_steps:
             self.actor.eval()
@@ -274,12 +276,19 @@ class PPO:
             totals = len(batch_length)
             assert (totals % self.batch_size == 0)
 
+            for g in self.actor_optim.param_groups:
+                g['lr'] = self.lr * ((total_time_steps - time_steps_so_far)/total_time_steps)
+
+            for g in self.critic_optim.param_groups:
+                g['lr'] = self.lr * ((total_time_steps - time_steps_so_far)/total_time_steps)
+
             for _ in range(self.n_updates_per_iteration):
                 start = 0
                 end = 0
                 iters = len(batch_length) // self.batch_size
                 actor_losses = []
                 critic_losses = []
+                approx_kls = []
                 for k in range(iters):
                     sub_batch_size = sum(batch_length[k * self.batch_size : (k+1) * self.batch_size])
                     end += sub_batch_size
@@ -289,6 +298,7 @@ class PPO:
                     logratios = curr_log_probs - batch_log_probs[start:end]
                     ratios = torch.exp(logratios)
                     approx_kl = ((ratios - 1) - logratios).mean()
+                    approx_kls.append(approx_kl.detach().numpy())
                     surr1 = ratios * advantages[start:end]
 
                     # compute clipped value
@@ -302,23 +312,26 @@ class PPO:
 
                     self.actor_optim.zero_grad()
                     actor_loss.backward()
-                    #torch.nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
+                    torch.nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
                     self.actor_optim.step()
 
                     self.critic_optim.zero_grad()
                     critic_loss.backward()
-                    #torch.nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
+                    torch.nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
                     self.critic_optim.step()
 
                     actor_losses.append(actor_loss.detach())
                     critic_losses.append(critic_loss.detach())
 
                     start = end
+                if np.mean(approx_kls) > self.target_kl:
+                    break
 
                 self.logger['actor_losses'].append(actor_losses)
                 self.logger['critic_losses'].append(critic_losses)
 
             self._log_summary()
+            self.counter += 1
 
             if iterations_so_far % self.save_freq == 0:
                 if self.use_richards:

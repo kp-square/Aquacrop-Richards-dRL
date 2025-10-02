@@ -10,7 +10,8 @@ import hashlib
 from multiprocessing import get_context
 ctx = get_context('spawn')
 
-def get_action(actor, obs, deterministic = False, action_space_type='Box'):
+
+def get_action(actor, obs, deterministic=False, action_space_type='Box'):
     if action_space_type == 'Box':
         mean, std = actor(obs)
         #covariance_matrix = torch.diag(std**2)
@@ -30,9 +31,24 @@ def get_action(actor, obs, deterministic = False, action_space_type='Box'):
         entropy = dist.entropy()
 
         if deterministic:
-            return logits.detach().numpy(), 1.0, 0.0
+            return int(torch.argmax(logits).item()), 1.0, 0.0
 
     return action.detach().numpy(), log_prob.detach(), entropy.detach()
+
+
+def validate_results(env, actor, num, seed):
+    obs, _ = env.reset(options={'idx_year': num}, seed=num+seed)
+    action_type = 'Box' if type(env.action_space) is gym.spaces.Box else 'Discrete'
+    rewards = 0.0
+    done = False
+    while not done:
+        with torch.no_grad():
+            action, log_probs, _ = get_action(actor, obs, True, action_type)
+        obs, rewards, terminated, truncated, _ = env.step(action)
+        done = terminated or truncated
+        if done:
+            break
+    return rewards
 
 
 def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_episode, seed, deterministic):
@@ -78,10 +94,19 @@ def worker_unpacker(params):
     return run_episode_and_get_results(*params)
 
 
+def val_worker_unpacker(params):
+    seed = params[-1]
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.use_deterministic_algorithms(True)
+    return validate_results(*params)
+
+
 class PPO:
-    def __init__(self, policy_class, critic_class, envs, **hyperparameters):
-        assert (type(envs[0].observation_space) is gym.spaces.Box)
-        assert (type(envs[0].action_space) is gym.spaces.Box or type(envs[0].action_space) is gym.spaces.Discrete)
+    def __init__(self, policy_class, critic_class, train_envs, val_envs, **hyperparameters):
+        assert (type(train_envs[0].observation_space) is gym.spaces.Box)
+        assert (type(train_envs[0].action_space) is gym.spaces.Box or type(train_envs[0].action_space) is gym.spaces.Discrete)
         self.parallel = False
         self.use_richards = False
 
@@ -92,15 +117,22 @@ class PPO:
         self.max_grad_norm = 0.5
         self.target_kl = 0.02
         self.number_of_training_years = 16
+        self.val_envs_n = 4
+        self.total_years = 20
+        self.validate_step = 1
         self._init_hyperparameters(hyperparameters)
 
-        self.envs = envs
-        self.obs_dim = envs[0].observation_space.shape[0]
-        if type(envs[0].action_space) is gym.spaces.Box:
-            self.action_dim = envs[0].action_space.shape[0]
+        self.val_years = self.total_years - self.number_of_training_years
+
+        self.train_envs = train_envs
+        self.val_envs = val_envs
+
+        self.obs_dim = train_envs[0].observation_space.shape[0]
+        if type(train_envs[0].action_space) is gym.spaces.Box:
+            self.action_dim = train_envs[0].action_space.shape[0]
         else:
-            self.action_dim = envs[0].action_space.n
-        self.action_space_type = 'Box' if type(envs[0].action_space) is gym.spaces.Box else 'Discrete'
+            self.action_dim = train_envs[0].action_space.n
+        self.action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
         self.actor = policy_class(self.obs_dim, self.action_dim)  # predicts action probability
         self.critic = critic_class(self.obs_dim, 1)  # evaluates the action
 
@@ -129,14 +161,15 @@ class PPO:
         batch_lengths = []
         batch_done = []
         batch_vals = []
-        without_replacement = [i % self.number_of_training_years for i in (range(self.episodes_per_batch))]
+        without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
         random.seed(self.counter)
         random.shuffle(without_replacement)
         params = []
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
-                    (self.envs[_num], self.actor, self.critic, _num, self.max_time_steps_per_episode, self.seed + i, self.deterministic))
+                    (self.train_envs[i], self.actor, self.critic, _num, self.max_time_steps_per_episode,
+                     self.seed + i, self.deterministic))
             try:
                 with ProcessPoolExecutor(mp_context=ctx) as executor:
                     # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
@@ -154,11 +187,12 @@ class PPO:
                 raise
 
         else:
-            for i,_num in enumerate(without_replacement):
-                ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals = run_episode_and_get_results(self.envs[_num],
-                                                                                                   self.actor, self.critic, _num,
-                                                                                                   self.max_time_steps_per_episode,
-                                                                                                   self.seed+i, self.deterministic)
+            for i, _num in enumerate(without_replacement):
+
+                ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals \
+                    = run_episode_and_get_results(self.train_envs[i], self.actor, self.critic, _num,
+                                                  self.max_time_steps_per_episode, self.seed+i, self.deterministic)
+
                 batch_obs.extend(ep_obs)
                 batch_acts.extend(ep_acts)
                 batch_rewards.append(ep_rewards)
@@ -171,15 +205,10 @@ class PPO:
         batch_acts = torch.from_numpy(np.array(batch_acts, dtype=np.float32))
         batch_log_probs = torch.from_numpy(np.array(batch_log_probs, dtype=np.float32))
         batch_rewards_to_go = self.compute_rewards_to_go(batch_rewards)
-        indiv_rewards = [max(rw) for rw in batch_rewards]
-        reward_sum = sum([max(rw) for rw in batch_rewards])
         self.logger['batch_rewards'] = batch_rewards
         self.logger['batch_lengths'] = batch_lengths
-        with open('obs_store_no_rain.txt', 'a') as f:
-            for batch in batch_obs:
-                f.writelines(str(np.round(batch.numpy(), 4)))
-        return batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go, batch_lengths, batch_vals, batch_done
-
+        return (batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go,
+                batch_lengths, batch_vals, batch_done)
 
     def calculate_gae(self, rewards, values, dones):
         batch_advantages = []
@@ -205,7 +234,6 @@ class PPO:
             batch_advantages.extend(advantages)
 
         return torch.tensor(batch_advantages, dtype=torch.float), torch.tensor(targets, dtype=torch.float)
-
 
     def compute_rewards_to_go(self, batch_rewards):
         batch_rewards_to_go = []
@@ -246,10 +274,38 @@ class PPO:
 
         return critic_values, log_prob, entropy
 
+    def validate(self):
+        without_replacement = [self.number_of_training_years + (i % self.val_years) for i in (range(self.val_envs_n))]
+        random.seed(self.counter)
+        random.shuffle(without_replacement)
+        val_rewards = []
+        params = []
+        if self.parallel:
+            for i, _num in enumerate(without_replacement):
+                params.append(
+                    (self.val_envs[i], self.actor, _num, self.seed + i))
+            try:
+                with ProcessPoolExecutor(mp_context=ctx) as executor:
+                    # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
+                    for reward in executor.map(
+                            val_worker_unpacker, params):
+                        val_rewards.append(reward)
+            except KeyboardInterrupt:
+                print("Caught KeyboardInterrupt, shutting down workers...")
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
+        else:
+            for i, _num in enumerate(without_replacement):
+                reward = validate_results(
+                    self.val_envs[i],
+                    self.actor, _num, self.seed + i)
+                val_rewards.append(reward)
+        self.logger['validation_reward'] = sum(val_rewards)/len(val_rewards)
+
     def learn(self, total_time_steps):
 
         print(f"Learning... Running {self.max_time_steps_per_episode} time steps per episode, ", end='')
-        print(f"{self.episodes_per_batch} episodes per batch for a total of {total_time_steps} time steps")
+        print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
 
         time_steps_so_far = 0
         iterations_so_far = 0
@@ -257,7 +313,12 @@ class PPO:
         while time_steps_so_far < total_time_steps:
             self.actor.eval()
             self.critic.eval()
-            batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go, batch_length, batch_vals, batch_dones = self.rollout()
+            if self.counter % self.validate_step == 0:
+                self.validate()
+
+            (batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go, batch_length,
+             batch_vals, batch_dones) = self.rollout()
+
             self.actor.train()
             self.critic.train()
             time_steps_so_far += np.sum(batch_length)
@@ -290,21 +351,21 @@ class PPO:
                 critic_losses = []
                 approx_kls = []
                 for k in range(iters):
-                    sub_batch_size = sum(batch_length[k * self.batch_size : (k+1) * self.batch_size])
+                    sub_batch_size = sum(batch_length[k * self.batch_size: (k+1) * self.batch_size])
                     end += sub_batch_size
                     critic_values, curr_log_probs, entropy = self.evaluate(batch_obs[start:end], batch_acts[start:end])
 
                     # compute r(theta) * A(t)
-                    logratios = curr_log_probs - batch_log_probs[start:end]
-                    ratios = torch.exp(logratios)
-                    approx_kl = ((ratios - 1) - logratios).mean()
+                    log_ratios = curr_log_probs - batch_log_probs[start:end]
+                    ratios = torch.exp(log_ratios)
+                    approx_kl = ((ratios - 1) - log_ratios).mean()
                     approx_kls.append(approx_kl.detach().numpy())
-                    surr1 = ratios * advantages[start:end]
+                    surr_1 = ratios * advantages[start:end]
 
                     # compute clipped value
-                    surr2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * advantages[start:end]
+                    surr_2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * advantages[start:end]
 
-                    actor_loss = -torch.min(surr1, surr2).mean()
+                    actor_loss = -torch.min(surr_1, surr_2).mean()
                     critic_loss = torch.nn.MSELoss()(critic_values, targets[start:end])
 
                     entropy_loss = entropy.mean()
@@ -342,7 +403,7 @@ class PPO:
                     torch.save(self.critic.state_dict(), f'./{self.seed}_ppo_critic.pth')
 
     def _init_hyperparameters(self, hyperparameters):
-        self.episodes_per_batch = 1
+        self.train_envs_per_batch = 1
         self.max_time_steps_per_episode = 30
         self.n_updates_per_iteration = 10
         self.lr = 0.005
@@ -383,6 +444,7 @@ class PPO:
         max_reward = np.max([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
         avg_actor_loss = np.mean([np.mean(losses) for losses in self.logger['actor_losses']])
         avg_critic_loss = np.mean([np.mean(losses) for losses in self.logger['critic_losses']])
+        avg_validation_reward = self.logger['validation_reward']
 
         # Round decimal places for more aesthetic logging messages
         avg_ep_lens = str(round(avg_ep_lens, 2))
@@ -400,6 +462,7 @@ class PPO:
         print(f"-------------------- Iteration #{i_so_far} --------------------", file=log_file, flush=True)
         print(f"Average Episodic Length: {avg_ep_lens}", file=log_file, flush=True)
         print(f"Average Episodic Return: {avg_ep_rewards}", file=log_file, flush=True)
+        print(f"Average Validation Return: {avg_validation_reward}", file=log_file, flush=True)
         print(f"Maximum Episodic Return: {max_reward}", file=log_file, flush=True)
         print(f"Average Actor Loss: {avg_actor_loss}", file=log_file, flush=True)
         print(f"Average Critic Loss: {avg_critic_loss}", file=log_file, flush=True)

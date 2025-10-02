@@ -42,7 +42,7 @@ south_carolina_cotton_config = dict(
     observation_set='default',
     normalize_obs=True,
     normalize_reward=True,
-    action_set='depth',
+    action_set='binary',
     forecast_lead_time=7,  # number of days perfect forecast if using observation set x
     evaluation_run=False,
     CO2conc=400, # Georgia CO2 concentration
@@ -332,8 +332,8 @@ class AquaCropEnv(gym.Env):
         # store irrigation events
         self.irr_sched = []
 
-
         return self.get_obs(self.model._init_cond), dict()
+
 
     def get_obs(self, InitCond):
         """
@@ -576,7 +576,7 @@ class AquaCropEnv(gym.Env):
             reward = step_reward
 
         if self.normalize_reward:
-            reward = reward/1000
+            reward = reward/200
 
         return next_obs, reward, terminated, truncated, dict()
 

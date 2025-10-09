@@ -120,6 +120,8 @@ class PPO:
         self.val_envs_n = 4
         self.total_years = 20
         self.validate_step = 1
+        self.log_results = True
+        self.train_envs_per_batch = 16
         self._init_hyperparameters(hyperparameters)
 
         self.val_years = self.total_years - self.number_of_training_years
@@ -306,14 +308,14 @@ class PPO:
 
         print(f"Learning... Running {self.max_time_steps_per_episode} time steps per episode, ", end='')
         print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
-
+        all_rewards = []
         time_steps_so_far = 0
         iterations_so_far = 0
         # Training Loop
         while time_steps_so_far < total_time_steps:
             self.actor.eval()
             self.critic.eval()
-            if self.counter % self.validate_step == 0:
+            if len(self.val_envs) > 0 and self.counter % self.validate_step == 0:
                 self.validate()
 
             (batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go, batch_length,
@@ -391,7 +393,9 @@ class PPO:
                 self.logger['actor_losses'].append(actor_losses)
                 self.logger['critic_losses'].append(critic_losses)
 
-            self._log_summary()
+            if self.log_results:
+                self._log_summary()
+
             self.counter += 1
 
             if iterations_so_far % self.save_freq == 0:
@@ -401,6 +405,17 @@ class PPO:
                 else:
                     torch.save(self.actor.state_dict(), f'./{self.seed}_ppo_actor.pth')
                     torch.save(self.critic.state_dict(), f'./{self.seed}_ppo_critic.pth')
+            avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
+            all_rewards.append(avg_ep_rewards)
+
+            if not self.log_results:
+                self.logger['batch_rewards'] = []
+                self.logger['batch_lengths'] = []
+                self.logger['actor_losses'] = []
+                self.logger['critic_losses'] = []
+
+        return np.mean(all_rewards)
+
 
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1

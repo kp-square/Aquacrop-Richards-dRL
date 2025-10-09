@@ -9,7 +9,7 @@ from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_confi
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
 import argparse
 import gymnasium as gym
-
+import optuna
 
 def str_to_bool(value: str) -> bool:
     """Converts a string representation of truth to True or False."""
@@ -21,6 +21,82 @@ def str_to_bool(value: str) -> bool:
         return False
     else:
         raise argparse.ArgumentTypeError(f"'{value}' is not a valid boolean value. Use 'true' or 'false'.")
+
+
+def objective(trial, args, envs):
+    print(f"\n--- Starting Trial {trial.number} ---")
+    # Define the search space for the hyperparameters we want to tune.
+    # Optuna will suggest a value for each hyperparameter in each trial.
+    suggested_hyperparameters = {
+        'gamma': trial.suggest_float('gamma', 0.9, 1.0, log=True),
+        'n_updates_per_iteration': trial.suggest_int('n_updates_per_iteration', 5, 20),
+        'lr': trial.suggest_float('lr', 1e-5, 1e-3, log=True),
+        'clip': trial.suggest_float('clip', 0.1, 0.4),
+        'lamda': trial.suggest_float('lamda', 0.9, 1.0),
+        'ent_coef': trial.suggest_float('ent_coef', 1e-8, 1e-1, log=True),
+    }
+
+    base_hyperparameters = {
+        'train_time_steps': 2_000,
+        'train_envs_per_batch': 16,
+        'val_envs_n': 4,
+        'episodes_per_batch': 16,
+        'max_time_steps_per_episode': 30,
+        'number_of_training_years': 16,
+        'total_years': 20,
+        'gamma': 0.99,
+        'n_updates_per_iteration': 5,
+        'batch_size': 8,
+        'lr': 1.0e-04,
+        'clip': 0.23,
+        'lamda': 0.98,
+        'ent_coef': 4.50e-04,
+        'seed': args.seed,
+        'use_richards': args.use_richards,
+        'parallel': args.parallel,
+        'log_results': args.log_results
+    }
+
+    hyperparameters = {**base_hyperparameters, **suggested_hyperparameters}
+
+    final_mean_reward = train(train_envs=envs, val_envs=[], hyperparameters=hyperparameters, actor_model=args.actor_model,
+                              critic_model=args.critic_model)
+
+    return final_mean_reward
+
+
+def optimize(args):
+    pruner = optuna.pruners.MedianPruner()
+    study = optuna.create_study(direction="maximize", pruner=pruner)
+    use_richards = args.use_richards
+    action_set = args.action_set
+    if use_richards:
+        weather_file_path = get_filepath('all_georgia_climate_hourly_rh.txt')
+    else:
+        weather_file_path = get_filepath('all_georgia_climate_daily.txt')
+    weather_df = prepare_weather(weather_file_path, hourly=use_richards)
+
+    config = south_carolina_cotton_config.copy()
+    config['gendf'] = weather_df
+    config['use_richards'] = use_richards
+    config['action_set'] = action_set
+
+    envs = []
+    for i in range(16):
+        envs.append(AquaCropEnv(config))
+
+    study.optimize(lambda trial: objective(trial, args, envs), n_trials=args.n_trials)
+    print("\n\n--- Optimization Finished ---")
+    print(f"Number of finished trials: {len(study.trials)}")
+
+    print("Best trial:")
+    best_trial = study.best_trial
+
+    print(f"  Value (Maximized Mean Reward): {best_trial.value:.4f}")
+
+    print("  Best Hyperparameters:")
+    for key, value in best_trial.params.items():
+        print(f"    {key}: {value}")
 
 
 def train(train_envs, val_envs, hyperparameters, actor_model, critic_model):
@@ -45,10 +121,9 @@ def train(train_envs, val_envs, hyperparameters, actor_model, critic_model):
 
     else:
         print(f'Training from scratch.', flush=True)
-
-    final_avg_reward = model.learn(total_time_steps=2_000_000)
-    return final_avg_reward
-
+    train_time_steps = hyperparameters['train_time_steps']
+    mean_reward = model.learn(total_time_steps=train_time_steps)
+    return mean_reward
 
 def test(train_envs, val_envs, actor_model):
     print(f'Testing {actor_model}', flush=True)
@@ -69,67 +144,9 @@ def test(train_envs, val_envs, actor_model):
     eval_policy(policy=policy, env=env)
 
 
-def objective(trial, args):
-    print(f"\n--- Starting Trial {trial.number} ---")
-    # Define the search space for the hyperparameters we want to tune.
-    # Optuna will suggest a value for each hyperparameter in each trial.
-    suggested_hyperparameters = {
-        'gamma': trial.suggest_float('gamma', 0.9, 0.9999, log=True),
-        'n_updates_per_iteration': trial.suggest_int('n_updates_per_iteration', 5, 20),
-        'lr': trial.suggest_float('lr', 1e-5, 1e-3, log=True),
-        'clip': trial.suggest_float('clip', 0.1, 0.4),
-        'lamda': trial.suggest_float('lamda', 0.9, 1.0),
-        'ent_coef': trial.suggest_float('ent_coef', 1e-8, 1e-1, log=True),
-    }
-
-    base_hyperparameters = {
-        'episodes_per_batch': 16,
-        'max_time_steps_per_episode': 30,
-        'number_of_training_years': 16,
-        'total_years': 20,
-        'gamma': 0.99,
-        'n_updates_per_iteration': 5,
-        'batch_size': 8,
-        'lr': 1.0e-04,
-        'clip': 0.23,
-        'lamda': 0.98,
-        'ent_coef': 4.50e-04,
-        'seed': args.seed,
-        'use_richards': args.use_richards,
-        'parallel': args.parallel,
-        'log_results': args.log_results
-    }
-
-    hyperparameters = {**base_hyperparameters, **suggested_hyperparameters}
-    use_richards = args.use_richards
-    action_set = args.action_set
-    assert (action_set in ['depth', 'binary', 'depth_discreet'])
-
-    if use_richards:
-        weather_file_path = get_filepath('all_georgia_climate_hourly_rh.txt')
-    else:
-        weather_file_path = get_filepath('all_georgia_climate_daily.txt')
-
-    weather_df = prepare_weather(weather_file_path, hourly=use_richards)
-
-    config = south_carolina_cotton_config.copy()
-    config['gendf'] = weather_df
-    config['use_richards'] = use_richards
-    config['action_set'] = action_set
-
-    envs = []
-    for i in range(hyperparameters['episodes_per_batch']):
-        envs.append(AquaCropEnv(config))
-
-    final_mean_reward = train(envs=envs, hyperparameters=hyperparameters, actor_model=args.actor_model,
-                              critic_model=args.critic_model)
-
-    return final_mean_reward
-
-
-
 def main(args):
     hyperparameters = {
+        'train_time_steps': 2_000_000,
         'train_envs_per_batch': 16,
         'val_envs_n': 4,
         'max_time_steps_per_episode': 30,
@@ -144,8 +161,7 @@ def main(args):
         'ent_coef': 4.50e-04,
         'seed': args.seed,
         'use_richards': args.use_richards,
-        'parallel': args.parallel,
-        'log_results': args.log_results
+        'parallel': args.parallel
     }
     use_richards = args.use_richards
     action_set = args.action_set
@@ -189,7 +205,14 @@ if __name__ == '__main__':
     parser.add_argument("--critic_model", type=str, required=False, default='')
     parser.add_argument("--seed", type=int, required=False, default=66)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
-    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
+    parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
+    parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
+    parser.add_argument("--n-trials", type=int, required=False, default=10)
     args = parser.parse_args()
-    main(args)
+    if not args.optimize:
+        main(args)
+    else:
+        args.log_results = False
+        optimize(args)

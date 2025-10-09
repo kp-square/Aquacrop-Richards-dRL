@@ -92,8 +92,10 @@ class PPO:
         self.max_grad_norm = 0.5
         self.target_kl = 0.02
         self.number_of_training_years = 16
-        self._init_hyperparameters(hyperparameters)
+        self.log_results = False
 
+        # Set Hyperparameters
+        self._init_hyperparameters(hyperparameters)
         self.envs = envs
         self.obs_dim = envs[0].observation_space.shape[0]
         if type(envs[0].action_space) is gym.spaces.Box:
@@ -250,7 +252,7 @@ class PPO:
 
         print(f"Learning... Running {self.max_time_steps_per_episode} time steps per episode, ", end='')
         print(f"{self.episodes_per_batch} episodes per batch for a total of {total_time_steps} time steps")
-
+        all_rewards = []
         time_steps_so_far = 0
         iterations_so_far = 0
         # Training Loop
@@ -330,7 +332,8 @@ class PPO:
                 self.logger['actor_losses'].append(actor_losses)
                 self.logger['critic_losses'].append(critic_losses)
 
-            self._log_summary()
+            if self.log_results:
+                self._log_summary()
             self.counter += 1
 
             if iterations_so_far % self.save_freq == 0:
@@ -340,6 +343,12 @@ class PPO:
                 else:
                     torch.save(self.actor.state_dict(), f'./{self.seed}_ppo_actor.pth')
                     torch.save(self.critic.state_dict(), f'./{self.seed}_ppo_critic.pth')
+
+            avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
+            all_rewards.append(avg_ep_rewards)
+
+        return np.mean(all_rewards)
+
 
     def _init_hyperparameters(self, hyperparameters):
         self.episodes_per_batch = 1
@@ -369,6 +378,8 @@ class PPO:
             torch.backends.cudnn.deterministic = True
             torch.backends.cudnn.benchmark = False
             print(f"Successfully set seed to {self.seed}")
+
+
 
     def _log_summary(self):
         delta_t = self.logger['delta_t']

@@ -37,7 +37,7 @@ def objective(trial, args, envs):
     }
 
     base_hyperparameters = {
-        'train_time_steps': 2_000,
+        'train_time_steps': 20_000,
         'train_envs_per_batch': 16,
         'val_envs_n': 4,
         'episodes_per_batch': 16,
@@ -209,7 +209,7 @@ if __name__ == '__main__':
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
-    parser.add_argument("--n-trials", type=int, required=False, default=10)
+    parser.add_argument("--n-trials", type=int, required=False, default=200)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

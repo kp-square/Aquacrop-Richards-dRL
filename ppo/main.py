@@ -9,7 +9,7 @@ from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_confi
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
 import argparse
 import gymnasium as gym
-import optuna
+
 
 def str_to_bool(value: str) -> bool:
     """Converts a string representation of truth to True or False."""
@@ -23,14 +23,15 @@ def str_to_bool(value: str) -> bool:
         raise argparse.ArgumentTypeError(f"'{value}' is not a valid boolean value. Use 'true' or 'false'.")
 
 
-def train(envs, hyperparameters, actor_model, critic_model):
+def train(train_envs, val_envs, hyperparameters, actor_model, critic_model):
     print(f"Training", flush=True)
-    action_space_type = 'Box' if type(envs[0].action_space) is gym.spaces.Box else 'Discrete'
+    action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
     if action_space_type == 'Discrete':
-        model = PPO(policy_class=ActorFeedForwardDiscreteNN, critic_class=CriticFeedForwardNN, envs=envs, **hyperparameters)
+        model = PPO(policy_class=ActorFeedForwardDiscreteNN, critic_class=CriticFeedForwardNN,
+                    train_envs=train_envs, val_envs=val_envs, **hyperparameters)
     else:
-        model = PPO(policy_class=ActorFeedForwardContNN, critic_class=CriticFeedForwardNN, envs=envs,
-                    **hyperparameters)
+        model = PPO(policy_class=ActorFeedForwardContNN, critic_class=CriticFeedForwardNN,
+                    train_envs=train_envs, val_envs=val_envs, **hyperparameters)
 
     if actor_model != '' and critic_model != '':
         print(f'Loading in {actor_model} and {critic_model}...', flush=True)
@@ -49,14 +50,14 @@ def train(envs, hyperparameters, actor_model, critic_model):
     return final_avg_reward
 
 
-def test(envs, actor_model):
+def test(train_envs, val_envs, actor_model):
     print(f'Testing {actor_model}', flush=True)
 
     if actor_model == '':
         print("No model file specified. Exiting...", flush=True)
         sys.exit(0)
 
-    env = envs[0]
+    env = train_envs[0]
 
     obs_dim = env.observation_space.shape[0]
     act_dim = env.action_space.shape[0]
@@ -126,19 +127,16 @@ def objective(trial, args):
     return final_mean_reward
 
 
-def optimize(args):
-    pruner = opt
-
-
 
 def main(args):
     hyperparameters = {
-        'episodes_per_batch': 16,
+        'train_envs_per_batch': 16,
+        'val_envs_n': 4,
         'max_time_steps_per_episode': 30,
         'number_of_training_years': 16,
         'total_years': 20,
         'gamma': 0.99,
-        'n_updates_per_iteration': 5,
+        'n_updates_per_iteration': 10,
         'batch_size': 8,
         'lr': 1.0e-04,
         'clip': 0.23,
@@ -167,12 +165,20 @@ def main(args):
     config['action_set'] = action_set
 
     print("Creating AquaCrop environment...")
-    envs = []
-    for i in range(hyperparameters['episodes_per_batch']):
-        envs.append(AquaCropEnv(config))
+    train_envs = []
+    for i in range(hyperparameters['train_envs_per_batch']):
+        train_envs.append(AquaCropEnv(config))
 
-    final_mean_reward = train(envs=envs, hyperparameters=hyperparameters, actor_model=args.actor_model, critic_model=args.critic_model)
+    val_envs = []
+    for i in range(hyperparameters['val_envs_n']):
+        val_envs.append(AquaCropEnv(config))
 
+    # Train or test, depending on the mode specified
+    if args.mode == 'train':
+        train(train_envs=train_envs, val_envs=val_envs, hyperparameters=hyperparameters,
+              actor_model=args.actor_model, critic_model=args.critic_model)
+    else:
+        pass
 
 
 if __name__ == '__main__':
@@ -183,8 +189,7 @@ if __name__ == '__main__':
     parser.add_argument("--critic_model", type=str, required=False, default='')
     parser.add_argument("--seed", type=int, required=False, default=66)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
-    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
-    parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
-    parser.add_argument("--action_set", type=str, required=False, default='depth')
+    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--action_set", type=str, required=False, default='binary')
     args = parser.parse_args()
     main(args)

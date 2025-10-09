@@ -44,8 +44,8 @@ def train(envs, hyperparameters, actor_model, critic_model):
 
     else:
         print(f'Training from scratch.', flush=True)
-    train_time_steps = hyperparameters['train_time_steps']
-    final_avg_reward = model.learn(total_time_steps=train_time_steps)
+
+    final_avg_reward = model.learn(total_time_steps=2_000_000)
     return final_avg_reward
 
 
@@ -68,12 +68,12 @@ def test(envs, actor_model):
     eval_policy(policy=policy, env=env)
 
 
-def objective(trial, args, envs):
+def objective(trial, args):
     print(f"\n--- Starting Trial {trial.number} ---")
     # Define the search space for the hyperparameters we want to tune.
     # Optuna will suggest a value for each hyperparameter in each trial.
     suggested_hyperparameters = {
-        'gamma': trial.suggest_float('gamma', 0.9, 1.0, log=True),
+        'gamma': trial.suggest_float('gamma', 0.9, 0.9999, log=True),
         'n_updates_per_iteration': trial.suggest_int('n_updates_per_iteration', 5, 20),
         'lr': trial.suggest_float('lr', 1e-5, 1e-3, log=True),
         'clip': trial.suggest_float('clip', 0.1, 0.4),
@@ -82,7 +82,6 @@ def objective(trial, args, envs):
     }
 
     base_hyperparameters = {
-        'train_time_steps': 20_000,
         'episodes_per_batch': 16,
         'max_time_steps_per_episode': 30,
         'number_of_training_years': 16,
@@ -101,22 +100,15 @@ def objective(trial, args, envs):
     }
 
     hyperparameters = {**base_hyperparameters, **suggested_hyperparameters}
-
-    final_mean_reward = train(envs=envs, hyperparameters=hyperparameters, actor_model=args.actor_model,
-                              critic_model=args.critic_model)
-
-    return final_mean_reward
-
-
-def optimize(args):
-    pruner = optuna.pruners.MedianPruner()
-    study = optuna.create_study(direction="maximize", pruner=pruner)
     use_richards = args.use_richards
     action_set = args.action_set
+    assert (action_set in ['depth', 'binary', 'depth_discreet'])
+
     if use_richards:
         weather_file_path = get_filepath('all_georgia_climate_hourly_rh.txt')
     else:
         weather_file_path = get_filepath('all_georgia_climate_daily.txt')
+
     weather_df = prepare_weather(weather_file_path, hourly=use_richards)
 
     config = south_carolina_cotton_config.copy()
@@ -125,28 +117,23 @@ def optimize(args):
     config['action_set'] = action_set
 
     envs = []
-    for i in range(16):
+    for i in range(hyperparameters['episodes_per_batch']):
         envs.append(AquaCropEnv(config))
 
-    study.optimize(lambda trial: objective(trial, args, envs), n_trials=args.n_trials)
-    print("\n\n--- Optimization Finished ---")
-    print(f"Number of finished trials: {len(study.trials)}")
+    final_mean_reward = train(envs=envs, hyperparameters=hyperparameters, actor_model=args.actor_model,
+                              critic_model=args.critic_model)
 
-    print("Best trial:")
-    best_trial = study.best_trial
+    return final_mean_reward
 
-    print(f"  Value (Maximized Mean Reward): {best_trial.value:.4f}")
 
-    print("  Best Hyperparameters:")
-    for key, value in best_trial.params.items():
-        print(f"    {key}: {value}")
+def optimize(args):
+    pruner = opt
 
 
 
 def main(args):
     hyperparameters = {
         'episodes_per_batch': 16,
-        'train_time_steps': 2_000_000,
         'max_time_steps_per_episode': 30,
         'number_of_training_years': 16,
         'total_years': 20,
@@ -198,12 +185,6 @@ if __name__ == '__main__':
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
-    parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=True)
-    parser.add_argument("--action_set", type=str, required=False, default='binary')
-    parser.add_argument("--n-trials", type=int, required=False, default=200)
+    parser.add_argument("--action_set", type=str, required=False, default='depth')
     args = parser.parse_args()
-    if not args.optimize:
-        main(args)
-    else:
-        args.log_results = False
-        optimize(args)
+    main(args)

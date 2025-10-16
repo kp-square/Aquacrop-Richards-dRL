@@ -455,8 +455,8 @@ class PPO:
         t_so_far = self.logger['time_steps_so_far']
         i_so_far = self.logger['iterations_so_far']
         avg_ep_lens = np.mean(self.logger['batch_lengths'])
-        avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
-        max_reward = np.max([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
+        avg_ep_rewards = np.mean([np.max(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
+        max_reward = np.max([np.max(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
         avg_actor_loss = np.mean([np.mean(losses) for losses in self.logger['actor_losses']])
         avg_critic_loss = np.mean([np.mean(losses) for losses in self.logger['critic_losses']])
         avg_validation_reward = self.logger['validation_reward']

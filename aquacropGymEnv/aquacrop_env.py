@@ -36,7 +36,7 @@ south_carolina_cotton_config = dict(
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
     crop_price=1320.,  # $/ton - Example cotton price (adjust to current market price)
-    irrigation_cost=1.2,  # $/ha-mm - Example cost (adjust to local SC costs)
+    irrigation_cost=5.2,  # $/ha-mm - Example cost (adjust to local SC costs)
     fixed_cost=2000,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
@@ -234,7 +234,7 @@ class AquaCropEnv(gym.Env):
         #     self.mean = np.array([15.7957, 7.2283, 0.5467, 78.0, 275.0, 0.6138, 437.2339, 1225.0, 0.0, 5.438, 0.0, 446.0766, 0.0, 5.3841, 0.231, 0.2679, 0.1533, 0.3478])
         #     self.std = np.array([8.7308, 1.6121, 0.2642, 46.4327, 165.8312, 0.3816, 369.6546, 165.8312, 0.0, 1.1819, 0.0, 259.8382, 0.0, 1.6594, 0.4215, 0.4429, 0.3602, 0.4763])
         # # observation and action sets
-
+        self.action_depths = []
         if self.observation_set in ['default', ]:
             self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(7,), dtype=np.float32)
 

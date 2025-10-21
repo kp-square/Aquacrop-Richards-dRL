@@ -9,18 +9,37 @@ np.random.seed(seed)
 random.seed(seed)
 
 
+def init_weights(conv: nn.Conv1d):
+    nn.init.kaiming_normal_(conv.weight, nonlinearity='relu')
+    if conv.bias is not None:
+        nn.init.zeros_(conv.bias)
+
+class TCNConv1d(nn.Module):
+    def __init__(self, in_channels, out_channels, kernel_size, padding, dilation, use_weight_norm):
+        super().__init__()
+        self.padding = padding
+        conv = nn.Conv1d(in_channels, out_channels, kernel_size, padding=0, dilation=dilation)
+        init_weights(conv)
+
+        if use_weight_norm:
+            self.conv = nn.utils.weight_norm(conv)
+        else:
+            self.conv = conv
+
+    def forward(self, x):
+        # left padding only for TCN
+        x = nn.functional.pad(x, (self.padding, 0))
+        return self.conv(x)
+
+
 class TemporalBlock(nn.Module):
     def __init__(self, in_channels, out_channels, kernel_size, dilation, dropout=0.0, use_weight_norm=True):
         super().__init__()
         padding = (kernel_size - 1) * dilation  # causal padding
-        conv1 = nn.Conv1d(in_channels, out_channels, kernel_size, padding=padding, dilation=dilation)
-        conv2 = nn.Conv1d(out_channels, out_channels, kernel_size, padding=padding, dilation=dilation)
-        if use_weight_norm:
-            self.conv1 = nn.utils.weight_norm(conv1)
-            self.conv2 = nn.utils.weight_norm(conv2)
-        else:
-            self.conv1 = conv1
-            self.conv2 = conv2
+        self.conv1 = TCNConv1d(in_channels, out_channels, kernel_size, padding=padding, dilation=dilation,
+                               use_weight_norm=use_weight_norm)
+        self.conv2 = TCNConv1d(out_channels, out_channels, kernel_size, padding=padding, dilation=dilation,
+                               use_weight_norm=use_weight_norm)
 
         self.relu = nn.ReLU()
         self.dropout = nn.Dropout(dropout)
@@ -28,17 +47,9 @@ class TemporalBlock(nn.Module):
         self.downsample = None
         if in_channels != out_channels:
             down = nn.Conv1d(in_channels, out_channels, 1)
+            init_weights(down)
             self.downsample = nn.utils.weight_norm(down) if use_weight_norm else down
 
-        self._init_weights()
-
-
-    def _init_weights(self):
-        for m in self.modules():
-            if isinstance(m, nn.Conv1d):
-                nn.init.kaiming_normal_(m.weight, nonlinearity='relu')
-                if m.bias is not None:
-                    nn.init.zeros_(m.bias)
 
     def forward(self, x):
         # x: (batch, channels, seq_len)
@@ -79,13 +90,13 @@ class DynamicsModel(nn.Module):
     def __init__(self,
                  weather_feat_dim,   # F
                  weather_seq_len,    # L (not strictly needed here, kept for clarity)
-                 state_dim=18,
+                 state_dim=8,
                  tcn_channels=[64, 64, 64],  # final will be 64
                  tcn_kernel=3,
                  tcn_dropout=0.1,
                  mlp_hidden=128,
                  latent_size=64,
-                 out_state_dim=18,
+                 out_state_dim=8,
                  use_residual_delta=True):
 
         super().__init__()
@@ -106,25 +117,35 @@ class DynamicsModel(nn.Module):
         )
 
         self.combination_mlp = nn.Sequential(
-            nn.Linear(latent_size * 2, mlp_hidden),
+            nn.Linear(latent_size * 2 + 1, mlp_hidden),
             nn.ReLU(),
             nn.Dropout(0.1),
             nn.Linear(mlp_hidden, out_state_dim)
         )
 
+        self.done_head = nn.Sequential(
+            nn.Linear(latent_size * 2 + 1, 1),
+            nn.Sigmoid()
+        )
+
+        self.reward_head = nn.Sequential(
+            nn.Linear(latent_size * 2 + 1, 1)
+        )
+
         self.use_residual_delta = use_residual_delta
 
-    def forward(self, state_vec, weather_seq):
+    def forward(self, state_vec, weather_seq, action):
         z_weather = self.tcn(weather_seq)  # (batch, latent_size)
         z_state = self.state_mlp(state_vec)  # (batch, latent_size)
-
-        z = torch.cat([z_weather, z_state], dim=1)
+        z = torch.cat([z_weather, action, z_state], dim=1)
 
         delta = self.combination_mlp(z)  # (batch, out_state_dim)
+        done = self.done_head(z)
+        reward = self.reward_head(z)
 
         if self.use_residual_delta:
             next_state = state_vec + delta  # residual formulation
         else:
             next_state = delta
 
-        return next_state, dict(z_weather=z_weather, z_state=z_state, delta=delta)
+        return next_state, done, reward, dict(z_weather=z_weather, z_state=z_state, delta=delta)

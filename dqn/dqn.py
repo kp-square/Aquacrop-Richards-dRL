@@ -28,9 +28,11 @@ def worker_unpacker(params):
     torch.use_deterministic_algorithms(True)
     return run_episode_and_get_results(*params)
 
+
 def linear_schedule(start_e: float, end_e: float, duration: int, t: int):
     slope = (end_e - start_e) / duration
     return max(slope * t + start_e, end_e)
+
 
 class DQN:
     def __init__(self, qnetwork, train_envs, val_envs, **hyperparameters):

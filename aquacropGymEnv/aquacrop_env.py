@@ -49,7 +49,8 @@ south_carolina_cotton_config = dict(
     simcalyear=2018,
     simstartyear=2003,
     use_richards=True,
-    soil_texture={'soil_types':['SandyLoam'], 'depths':[3.0], 'sand':[75], 'silt':[10], 'clay':[15]}
+    soil_texture={'soil_types':['SandyLoam'], 'depths':[3.0], 'sand':[75], 'silt':[10], 'clay':[15]},
+    get_weather_obs=False,
 )
 
 
@@ -188,6 +189,7 @@ class AquaCropEnv(gym.Env):
         self.IRRIGATION_SHAPING_PENALTY = 0.0001
         self.use_richards = config["use_richards"]
         self.soil_texture = config["soil_texture"]
+        self.get_weather_obs = config["get_weather_obs"]
         self.np_random = None
 
         # randomly drawn weather year
@@ -236,7 +238,7 @@ class AquaCropEnv(gym.Env):
         # # observation and action sets
         self.action_depths = []
         if self.observation_set in ['default', ]:
-            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(7,), dtype=np.float32)
+            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(8,), dtype=np.float32)
 
         if self.action_set == 'smt4':
             self.action_space = spaces.Box(low=-1., high=1., shape=(4,), dtype=np.float32)
@@ -295,14 +297,14 @@ class AquaCropEnv(gym.Env):
 
         # create and initialize model
 
-        month = self.planting_month + self.np_random.integers(0, 2)
-        day = self.planting_day + self.np_random.integers(0, 25)
+        self.month = self.planting_month + self.np_random.integers(0, 2)
+        self.day = self.planting_day + self.np_random.integers(0, 25)
 
         soil_copy = copy.deepcopy(self.soil)
         crop_copy = copy.deepcopy(self.crop)
-        crop_copy.planting_date = f'{month}/{day}'
+        crop_copy.planting_date = f'{self.month}/{self.day}'
         init_wc_value = (self.np_random.integers(70, 100)/100) * self.soil.profile.th_fc
-        self.model = AquaCropModel(f'{self.simcalyear}/{month}/{day}', f'{self.simcalyear}/12/31',
+        self.model = AquaCropModel(f'{self.simcalyear}/{self.month}/{self.day}', f'{self.simcalyear}/12/31',
                                    self.wdf, soil_copy, crop_copy,
                                    irrigation_management=IrrigationManagement(irrigation_method=5,
                                                                               MaxIrr=self.chosen_max_irr_season),
@@ -392,8 +394,12 @@ class AquaCropEnv(gym.Env):
             forecast2 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
 
         # state
+        if self.get_weather_obs:
+            start = self.model._clock_struct.time_step_counter * (24 if self.use_richards else 1)
+            end = start + self.days_to_irr * (24 if self.use_richards else 1)
+            next_weather_obs = self.model.weather_df.values[start:end, 2:4]  # get precipitation and ET0
 
-        # month and day
+        # month, day and year
         month = (self.model._clock_struct.time_span[self.model._clock_struct.time_step_counter]).month
         day = (self.model._clock_struct.time_span[self.model._clock_struct.time_step_counter]).day
 
@@ -407,21 +413,24 @@ class AquaCropEnv(gym.Env):
 
         # put growth stage in one-hot format
 
+
         gs = np.clip(int(self.model._init_cond.growth_stage) - 1, 0, 4)
         gs_1h = np.zeros(4)
         gs_1h[gs] = 1
+
 
         # create observation array
 
         obs = np.array(
             [
-                dep,
-                InitCond.dap,
-                InitCond.irr_cum,
-                InitCond.canopy_cover,
-                InitCond.z_root,
-                InitCond.biomass,
-                self.chosen_max_irr_season - InitCond.irr_cum
+                dep, # root zone depletion
+                InitCond.dap, # days since planting
+                InitCond.irr_cum, # cumulative irrigation
+                InitCond.canopy_cover, # canopy cover
+                InitCond.z_root, # root length
+                InitCond.biomass, # plant biomass
+                self.chosen_max_irr_season - InitCond.irr_cum, # amount of water left for irrigation for the season
+                InitCond.DryYield  # Dry Yield
             ]
         )
 
@@ -447,6 +456,15 @@ class AquaCropEnv(gym.Env):
         # else:
         #     assert 1 == 2, 'no obs set'
         #
+        if self.get_weather_obs:
+            if self.normalize_obs:
+                self.normalize_obs_obj.update(obs)
+                return (np.clip((obs - self.normalize_obs_obj.mean) / np.sqrt(self.normalize_obs_obj.var + 1e-9), -10.0,
+                               10.0), next_weather_obs)
+            else:
+                return (obs, next_weather_obs)
+
+
         if self.normalize_obs:
             self.normalize_obs_obj.update(obs)
             return np.clip((obs - self.normalize_obs_obj.mean) / np.sqrt(self.normalize_obs_obj.var + 1e-9), -10.0, 10.0)
@@ -548,7 +566,7 @@ class AquaCropEnv(gym.Env):
 
         reward = 0  # daily_reward
 
-        next_obs = self.get_obs(self.model._init_cond)
+        state = self.get_obs(self.model._init_cond)
 
         if done:
             terminated = True
@@ -578,7 +596,7 @@ class AquaCropEnv(gym.Env):
         if self.normalize_reward:
             reward = reward/200
 
-        return next_obs, reward, terminated, truncated, dict()
+        return state, reward, terminated, truncated, dict()
 
     def get_mean_std(self, num_reps):
         """

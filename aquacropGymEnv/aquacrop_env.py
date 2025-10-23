@@ -30,12 +30,12 @@ south_carolina_cotton_config = dict(
     dayshift=1,  # maximum number of days to simulate at start of season (randomly drawn)
     include_rain=True,  # Include rainfall in the simulation
     days_to_irr=7,  # number of days (sim steps) to take between irrigation decisions
-    max_irr=25.0,  # maximum irrigation depth per event (mm) -  adjust as needed for SC
+    max_irr=19.0,  # maximum irrigation depth per event (mm) -  adjust as needed for SC
     max_irr_season=1500,  # maximum irrigation appl for season (mm) - adjust based on typical SC cotton needs
     irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
-    crop_price=1320.,  # $/ton - Example cotton price (adjust to current market price)
+    crop_price=2100,  # $/ton - Example cotton price (adjust to current market price)
     irrigation_cost=5.2,  # $/ha-mm - Example cost (adjust to local SC costs)
     fixed_cost=2000,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year

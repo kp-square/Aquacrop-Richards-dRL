@@ -33,17 +33,17 @@ def train(train_envs, val_envs, hyperparameters, qnet_model):
     else:
         print(f'Training from scratch.', flush=True)
 
-    model.learn(total_time_steps=50_000)
+    model.learn(total_time_steps=5_000)
 
 
 def main(args):
     hyperparameters = {
         'train_envs_per_batch': 16,
-        'val_envs_n': 4,
+        'val_envs_n': 5,
         'start_time_steps': 800,
         'target_network_frequency': 256,
         'number_of_training_years': 16,
-        'total_years': 20,
+        'total_years': 21,
         'gamma': 0.99,
         'train_frequency': 64,
         'batch_size': 512,
@@ -95,7 +95,7 @@ if __name__ == '__main__':
     # mode, actor_model, critic_model, seed
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--qnet_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=67)
+    parser.add_argument("--seed", type=int, required=False, default=70)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--action_set", type=str, required=False, default='binary')

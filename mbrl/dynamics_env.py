@@ -69,16 +69,16 @@ def step_dynamic(orig_env, model, state, action, dap):
 
 def train_dynamics_model(model, train_buffer, epochs=100, patience=5, best_model_path='best_model.pth'):
     train_batch_size = 512
-    optimizer = torch.optim.Adam(lr=5e-4, weight_decay=1e-6, params=model.parameters())
-
+    optimizer = torch.optim.Adam(lr=1e-3, weight_decay=1e-6, params=model.parameters())
+    data_len = train_buffer.length
     # Create a TensorDataset from the train_buffer
     dataset = TensorDataset(
-        train_buffer.states,
-        train_buffer.ext_obs,
-        train_buffer.actions,
-        train_buffer.next_states,
-        train_buffer.dones,
-        train_buffer.rewards
+        train_buffer.states[:data_len],
+        train_buffer.ext_obs[:data_len],
+        train_buffer.actions[:data_len],
+        train_buffer.next_states[:data_len],
+        train_buffer.dones[:data_len],
+        train_buffer.rewards[:data_len]
     )
 
     # Split the dataset into training and validation sets.

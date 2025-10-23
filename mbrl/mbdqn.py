@@ -4,22 +4,24 @@ import numpy as np
 from torch.optim import Adam
 import torch
 import random
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 import hashlib
 from multiprocessing import get_context
 from buffer import ReplayBuffer
 from dynamics_env import step_dynamic, train_dynamics_model
 from dynamics_model import DynamicsModel
+from datetime import datetime, timedelta
+import json
 ctx = get_context('spawn')
 
 
 def run_episode_and_get_results(env, action, last_done, num, seed):
     if last_done:
         obs, _ = env.reset(options={'idx_year': num}, seed=num + seed)
-        return obs, None, 0.0, False
+        return env, obs, None, 0.0, False
     else:
         obs, reward, terminated, truncated, _ = env.step(action)
-        return obs, action, reward, terminated or truncated
+        return env, obs, action, reward, terminated or truncated
 
 def run_episode_and_get_results_dynamic(env, model, state, action, last_done, num, seed, dap):
     if last_done or dap > 170:
@@ -65,9 +67,11 @@ class MBDQN:
         self.seed = 1
         self.start_time_steps = 1000
         self.train_dynamics_model = 32
-        self.start_using_dynamics_model = 2000
+        self.start_using_dynamics_model = 1000
         self.real_env_freq = 1000
         self.dynamic_env_freq = 2000
+        self.model_type = 'mbdqn'
+
         self._init_hyperparameters(hyperparameters)
 
         self.val_years = self.total_years - self.number_of_training_years
@@ -76,6 +80,9 @@ class MBDQN:
         self.val_envs = val_envs
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
+
+        if self.use_richards:
+            self.model_type += '_richards'
 
         if type(train_envs[0].action_space) is gym.spaces.Box:
             self.action_dim = train_envs[0].action_space.shape[0]
@@ -90,9 +97,12 @@ class MBDQN:
         self.optimizer = Adam(self.q_network.parameters(), lr=self.lr)
         self.target_network.load_state_dict(self.q_network.state_dict())
         self.rb = ReplayBuffer(10000, (self.obs_dim,), device='cpu')
-        self.train_buffer = ReplayBuffer(10000, state_shape=(self.obs_dim,), ext_obs_shape=(7,2))
+        multiplier = 1
+        if self.use_richards:
+            multiplier = 24
+        self.train_buffer = ReplayBuffer(10000, state_shape=(self.obs_dim,), ext_obs_shape=(7*multiplier,2))
 
-        self.model = DynamicsModel(2,7, self.obs_dim)
+        self.model = DynamicsModel(2,7*multiplier, self.obs_dim)
 
         self.counter = 0
 
@@ -105,6 +115,49 @@ class MBDQN:
             'q_values': 0,
             'validation_reward': 0
         }
+
+
+    def run_evaluation(self):
+        obs = []
+        episode_rewards = []
+
+        without_replacement = [self.number_of_training_years + (i % self.val_years) for i in (range(self.val_envs_n))]
+        random.seed(self.seed)
+        random.shuffle(without_replacement)
+
+        irr_results = {}
+
+        for i, _num in enumerate(without_replacement):
+            state, _ = self.val_envs[i].reset(options={'idx_year': _num})
+            ob, weather_df = state
+            obs.append(ob)
+            irr_results[self.val_envs[i].simcalyear] = {}
+            #weather_obs.append(weather_df)
+        dones = [False] * len(self.val_envs)
+        # Training Loop
+        while True:
+            q_values = self.q_network(torch.Tensor(obs).to(self.device))
+            actions = torch.argmax(q_values, dim=1).cpu().numpy()
+
+            for env_id, act in enumerate(actions):
+                env = self.val_envs[env_id]
+                date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(days=env.model._init_cond.dap-1)
+                irr_results[env.simcalyear][f'{date}'] = env.action_depths[int(act)]
+
+            (next_state, rewards, acts, next_dones) = self.run_val_envs_step(actions, dones)
+            next_obs = [x[0] for x in next_state]
+
+            for i, done in enumerate(next_dones):
+                if done:
+                    episode_rewards.append(rewards[i])
+            obs = next_obs
+
+            if len(episode_rewards) == len(self.val_envs):
+                break
+
+        with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
+            json.dump(irr_results, f, indent=2)
+
 
 
     def run_dynamic_envs_step(self, states, actions, terminated, daps):
@@ -137,20 +190,24 @@ class MBDQN:
         acts = []
         dones = []
         params = []
+        updated_envs = []
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
                     (self.train_envs[i], actions[i], terminated[i], _num,
                      self.seed + i))
             try:
-                with ThreadPoolExecutor() as executor:
+                with ProcessPoolExecutor() as executor:
                     # pass self.envs is list of env, without_replacement is list of num
-                    for obs, act, reward, done in executor.map(
+                    for env_updated, obs, act, reward, done in executor.map(
                             worker_unpacker, params):
+                        updated_envs.append(env_updated)
                         observations.append(obs)
                         rewards.append(reward)
                         acts.append(act)
                         dones.append(done)
+
+                self.train_envs = updated_envs
             except KeyboardInterrupt:
                 print("Caught KeyboardInterrupt, shutting down workers...")
                 executor.shutdown(wait=False, cancel_futures=True)
@@ -158,12 +215,44 @@ class MBDQN:
 
         else:
             for i, _num in enumerate(without_replacement):
-                obs, act, reward, done = run_episode_and_get_results(self.train_envs[i], actions[i], terminated[i], _num, self.seed + i)
+                _, obs, act, reward, done = run_episode_and_get_results(self.train_envs[i], actions[i], terminated[i], _num, self.seed + i)
 
                 observations.append(obs)
                 rewards.append(reward)
                 acts.append(act)
                 dones.append(done)
+
+        return observations, rewards, acts, dones
+
+    def run_val_envs_step(self, actions, terminated):
+        observations = []
+        rewards = []
+        acts = []
+        dones = []
+        params = []
+        updated_envs = []
+
+        for i in range(len(self.val_envs)):
+            params.append(
+                (self.val_envs[i], actions[i], terminated[i], i,
+                 self.seed + i))
+        try:
+            with ProcessPoolExecutor() as executor:
+                # pass self.envs is list of env, without_replacement is list of num
+                for env_updated, obs, act, reward, done in executor.map(
+                        worker_unpacker, params):
+                    updated_envs.append(env_updated)
+                    observations.append(obs)
+                    rewards.append(reward)
+                    acts.append(act)
+                    dones.append(done)
+
+                self.val_envs = updated_envs
+
+        except KeyboardInterrupt:
+            print("Caught KeyboardInterrupt, shutting down workers...")
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
 
         return observations, rewards, acts, dones
 
@@ -181,8 +270,11 @@ class MBDQN:
         obs = []
         weather_obs = []
 
-        for i in range(len(self.train_envs)):
-            state, _ = self.train_envs[i].reset()
+        # reset environments
+        without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
+        random.shuffle(without_replacement)
+        for i, _num in enumerate(without_replacement):
+            state, _ = self.train_envs[i].reset(options={'idx_year':_num})
             ob, weather_df = state
             obs.append(ob)
             weather_obs.append(weather_df)
@@ -217,8 +309,12 @@ class MBDQN:
                     obs = []
                     weather_obs = []
 
-                    for i in range(len(self.train_envs)):
-                        state, _ = self.train_envs[i].reset()
+                    # reset environments
+                    without_replacement = [i % self.number_of_training_years for i in
+                                           (range(self.train_envs_per_batch))]
+                    random.shuffle(without_replacement)
+                    for i, _num in enumerate(without_replacement):
+                        state, _ = self.train_envs[i].reset(options={'idx_year': _num})
                         ob, weather_df = state
                         obs.append(ob)
                         weather_obs.append(weather_df)
@@ -246,16 +342,21 @@ class MBDQN:
             else:
                 # rollout using dynamics model
                 if dynamics_model_count == 0:
-                    train_dynamics_model(self.model, self.train_buffer)
+                    train_dynamics_model(self.model, self.train_buffer, best_model_path=f'{self.seed}_mbrl_model.path')
 
                     obs = []
                     weather_obs = []
 
-                    for i in range(len(self.train_envs)):
-                        state, _ = self.train_envs[i].reset()
+                    # reset environments
+                    without_replacement = [i % self.number_of_training_years for i in
+                                           (range(self.train_envs_per_batch))]
+                    random.shuffle(without_replacement)
+                    for i, _num in enumerate(without_replacement):
+                        state, _ = self.train_envs[i].reset(options={'idx_year': _num})
                         ob, weather_df = state
                         obs.append(ob)
                         weather_obs.append(weather_df)
+
                     dones = [False] * len(obs)
                     daps = [1]*len(obs)
                 (next_obs, rewards, acts, next_dones, daps) = self.run_dynamic_envs_step(obs, actions, dones, daps)
@@ -302,11 +403,13 @@ class MBDQN:
 
                 if time_steps_so_far % self.save_freq == 0:
                     if self.use_richards:
-                        torch.save(self.q_network.state_dict(), f'./{self.seed}_richards_dqn.pth')
+                        torch.save(self.q_network.state_dict(), f'./{self.seed}_richards_mbdqn.pth')
                     else:
-                        torch.save(self.q_network.state_dict(), f'./{self.seed}_dqn.pth')
+                        torch.save(self.q_network.state_dict(), f'./{self.seed}_mbdqn.pth')
 
             time_steps_so_far += len(obs)
+
+        self.run_evaluation()
 
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1
@@ -358,9 +461,9 @@ class MBDQN:
         q_values = str(round(q_values, 5))
 
         if self.use_richards:
-            log_file = open(f"{self.seed}_richards_dqn_training_log.txt", "a")
+            log_file = open(f"{self.seed}_richards_mbdqn_training_log.txt", "a")
         else:
-            log_file = open(f"{self.seed}_dqn_training_log.txt", "a")
+            log_file = open(f"{self.seed}_mbdqn_training_log.txt", "a")
 
         # Print logging statements
         print(file=log_file, flush=True)

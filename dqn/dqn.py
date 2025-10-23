@@ -4,20 +4,22 @@ import numpy as np
 from torch.optim import Adam
 import torch
 import random
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 import hashlib
 from multiprocessing import get_context
 from buffer import ReplayBuffer
+from datetime import datetime, timedelta
+import json
 ctx = get_context('spawn')
 
 
 def run_episode_and_get_results(env, action, last_done, num, seed):
     if last_done:
         obs, _ = env.reset(options={'idx_year': num}, seed=num + seed)
-        return obs, None, 0.0, False
+        return env, obs, None, 0.0, False
     else:
         obs, reward, terminated, truncated, _ = env.step(action)
-        return obs, action, reward, terminated or truncated
+        return env, obs, action, reward, terminated or truncated
 
 
 def worker_unpacker(params):
@@ -56,6 +58,7 @@ class DQN:
         self.exploration_fraction = 0.5
         self.seed = 1
         self.start_time_steps = 1000
+        self.model_type = 'dqn'
         self._init_hyperparameters(hyperparameters)
 
         self.val_years = self.total_years - self.number_of_training_years
@@ -64,6 +67,9 @@ class DQN:
         self.val_envs = val_envs
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
+
+        if self.use_richards:
+            self.model_type += '_richards'
 
         if type(train_envs[0].action_space) is gym.spaces.Box:
             self.action_dim = train_envs[0].action_space.shape[0]
@@ -91,6 +97,49 @@ class DQN:
             'validation_reward': 0
         }
 
+
+    def run_evaluation(self):
+        obs = []
+        episode_rewards = []
+
+        without_replacement = [self.number_of_training_years + (i % self.val_years) for i in (range(self.val_envs_n))]
+        random.seed(self.seed)
+        random.shuffle(without_replacement)
+
+        irr_results = {}
+
+        for i, _num in enumerate(without_replacement):
+            state, _ = self.val_envs[i].reset(options={'idx_year': _num})
+            ob, weather_df = state
+            obs.append(ob)
+            irr_results[self.val_envs[i].simcalyear] = {}
+            #weather_obs.append(weather_df)
+        dones = [False] * len(self.val_envs)
+        # Training Loop
+        while True:
+            q_values = self.q_network(torch.Tensor(obs).to(self.device))
+            actions = torch.argmax(q_values, dim=1).cpu().numpy()
+
+            for env_id, act in enumerate(actions):
+                env = self.val_envs[env_id]
+                date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(days=env.model._init_cond.dap-1)
+                irr_results[env.simcalyear][f'{date}'] = env.action_depths[int(act)]
+
+            (next_state, rewards, acts, next_dones) = self.run_val_envs_step(actions, dones)
+            next_obs = [x[0] for x in next_state]
+
+            for i, done in enumerate(next_dones):
+                if done:
+                    episode_rewards.append(rewards[i])
+            obs = next_obs
+
+            if len(episode_rewards) == len(self.val_envs):
+                break
+
+        with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
+            json.dump(irr_results, f, indent=2)
+
+
     def run_envs_step(self, actions, terminated):
         without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
         random.seed(self.counter)
@@ -100,20 +149,24 @@ class DQN:
         acts = []
         dones = []
         params = []
+        updated_envs = []
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
                     (self.train_envs[i], actions[i], terminated[i], _num,
                      self.seed + i))
             try:
-                with ThreadPoolExecutor() as executor:
+                with ProcessPoolExecutor() as executor:
                     # pass self.envs is list of env, without_replacement is list of num
-                    for obs, act, reward, done in executor.map(
+                    for updated_env, obs, act, reward, done in executor.map(
                             worker_unpacker, params):
+                        updated_envs.append(updated_env)
                         observations.append(obs)
                         rewards.append(reward)
                         acts.append(act)
                         dones.append(done)
+
+                self.train_envs = updated_envs
             except KeyboardInterrupt:
                 print("Caught KeyboardInterrupt, shutting down workers...")
                 executor.shutdown(wait=False, cancel_futures=True)
@@ -121,7 +174,7 @@ class DQN:
 
         else:
             for i, _num in enumerate(without_replacement):
-                obs, act, reward, done = run_episode_and_get_results(self.train_envs[i], actions[i], terminated[i], _num, self.seed + i)
+                _, obs, act, reward, done = run_episode_and_get_results(self.train_envs[i], actions[i], terminated[i], _num, self.seed + i)
 
                 observations.append(obs)
                 rewards.append(reward)
@@ -130,6 +183,39 @@ class DQN:
 
         return observations, rewards, acts, dones
 
+    def run_val_envs_step(self, actions, terminated):
+        observations = []
+        rewards = []
+        acts = []
+        dones = []
+        params = []
+        updated_envs = []
+
+        for i in range(len(self.val_envs)):
+            params.append(
+                (self.val_envs[i], actions[i], terminated[i], i,
+                 self.seed + i))
+        try:
+            with ProcessPoolExecutor() as executor:
+                # pass self.envs is list of env, without_replacement is list of num
+                for env_updated, obs, act, reward, done in executor.map(
+                        worker_unpacker, params):
+                    updated_envs.append(env_updated)
+                    observations.append(obs)
+                    rewards.append(reward)
+                    acts.append(act)
+                    dones.append(done)
+
+                self.val_envs = updated_envs
+
+        except KeyboardInterrupt:
+            print("Caught KeyboardInterrupt, shutting down workers...")
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+
+        return observations, rewards, acts, dones
+
+
     def learn(self, total_time_steps):
         print(f"Learning... Running {self.max_time_steps_per_episode} time steps per episode, ", end='')
         print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
@@ -137,9 +223,14 @@ class DQN:
         time_steps_so_far = 0
         episode_rewards = []
         obs = []
-        for i in range(len(self.train_envs)):
-            ob, _ = self.train_envs[i].reset()
+
+        # reset environments
+        without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
+        random.shuffle(without_replacement)
+        for i, _num in enumerate(without_replacement):
+            ob, _ = self.train_envs[i].reset(options={'idx_year': _num})
             obs.append(ob)
+
         dones = [False] * len(obs)
         # Training Loop
         while time_steps_so_far < total_time_steps:
@@ -206,6 +297,8 @@ class DQN:
                         torch.save(self.q_network.state_dict(), f'./{self.seed}_dqn.pth')
 
             time_steps_so_far += len(obs)
+
+        self.run_evaluation()
 
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1

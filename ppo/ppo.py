@@ -82,7 +82,7 @@ def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_epis
 
     actor.train()
     ep_length = ep_t + 1
-    return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals
+    return env, ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals
 
 
 def worker_unpacker(params):
@@ -167,6 +167,7 @@ class PPO:
         random.seed(self.counter)
         random.shuffle(without_replacement)
         params = []
+        updated_envs = []
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
@@ -175,7 +176,7 @@ class PPO:
             try:
                 with ProcessPoolExecutor(mp_context=ctx) as executor:
                     # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
-                    for ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals in executor.map(worker_unpacker, params):
+                    for updated_env, ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals in executor.map(worker_unpacker, params):
                         batch_obs.extend(ep_obs)
                         batch_acts.extend(ep_acts)
                         batch_rewards.append(ep_rewards)
@@ -183,6 +184,9 @@ class PPO:
                         batch_log_probs.extend(ep_log_probs)
                         batch_done.append(ep_dones)
                         batch_vals.append(ep_vals)
+                        updated_envs.append(updated_env)
+
+                self.train_envs = updated_envs
             except KeyboardInterrupt:
                 print("Caught KeyboardInterrupt, shutting down workers...")
                 executor.shutdown(wait=False, cancel_futures=True)
@@ -191,7 +195,7 @@ class PPO:
         else:
             for i, _num in enumerate(without_replacement):
 
-                ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals \
+                _, ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals \
                     = run_episode_and_get_results(self.train_envs[i], self.actor, self.critic, _num,
                                                   self.max_time_steps_per_episode, self.seed+i, self.deterministic)
 
@@ -468,9 +472,9 @@ class PPO:
         avg_critic_loss = str(round(avg_critic_loss, 5))
 
         if self.use_richards:
-            log_file = open(f"{self.seed}_richards_training_log.txt", "a")
+            log_file = open(f"{self.seed}_ppo_richards_training_log.txt", "a")
         else:
-            log_file = open(f"{self.seed}_training_log.txt", "a")
+            log_file = open(f"{self.seed}_ppo_training_log.txt", "a")
 
         # Print logging statements
         print(file=log_file, flush=True)

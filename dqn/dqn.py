@@ -109,8 +109,7 @@ class DQN:
         irr_results = {}
 
         for i, _num in enumerate(without_replacement):
-            state, _ = self.val_envs[i].reset(options={'idx_year': _num})
-            ob, weather_df = state
+            ob, _ = self.val_envs[i].reset(options={'idx_year': _num})
             obs.append(ob)
             irr_results[self.val_envs[i].simcalyear] = {}
             #weather_obs.append(weather_df)
@@ -125,8 +124,7 @@ class DQN:
                 date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(days=env.model._init_cond.dap-1)
                 irr_results[env.simcalyear][f'{date}'] = env.action_depths[int(act)]
 
-            (next_state, rewards, acts, next_dones) = self.run_val_envs_step(actions, dones)
-            next_obs = [x[0] for x in next_state]
+            (next_obs, rewards, acts, next_dones) = self.run_val_envs_step(actions, dones)
 
             for i, done in enumerate(next_dones):
                 if done:

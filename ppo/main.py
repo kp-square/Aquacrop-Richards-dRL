@@ -37,7 +37,7 @@ def objective(trial, args, envs):
     }
 
     base_hyperparameters = {
-        'train_time_steps': 20_000,
+        'train_time_steps': 50_000,
         'train_envs_per_batch': 16,
         'val_envs_n': 4,
         'episodes_per_batch': 16,
@@ -146,12 +146,12 @@ def test(train_envs, val_envs, actor_model):
 
 def main(args):
     hyperparameters = {
-        'train_time_steps': 2_000_000,
+        'train_time_steps': 50_000,
         'train_envs_per_batch': 16,
-        'val_envs_n': 4,
+        'val_envs_n': 5,
         'max_time_steps_per_episode': 30,
         'number_of_training_years': 16,
-        'total_years': 20,
+        'total_years': 21,
         'gamma': 0.99,
         'n_updates_per_iteration': 10,
         'batch_size': 8,
@@ -203,11 +203,11 @@ if __name__ == '__main__':
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--actor_model", type=str, required=False, default='')
     parser.add_argument("--critic_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=66)
+    parser.add_argument("--seed", type=int, required=False, default=69)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
-    parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=True)
+    parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     args = parser.parse_args()

@@ -33,7 +33,7 @@ def train(train_envs, val_envs, hyperparameters, qnet_model):
     else:
         print(f'Training from scratch.', flush=True)
 
-    model.learn(total_time_steps=5_000)
+    model.learn(total_time_steps=50_000)
 
 
 def main(args):

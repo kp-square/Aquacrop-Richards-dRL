@@ -8,6 +8,8 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 from multiprocessing import get_context
+from datetime import datetime, timedelta
+import json
 ctx = get_context('spawn')
 
 
@@ -41,14 +43,18 @@ def validate_results(env, actor, num, seed):
     action_type = 'Box' if type(env.action_space) is gym.spaces.Box else 'Discrete'
     rewards = 0.0
     done = False
+    irr_results = {}
     while not done:
         with torch.no_grad():
             action, log_probs, _ = get_action(actor, obs, True, action_type)
         obs, rewards, terminated, truncated, _ = env.step(action)
+        date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(
+            days=env.model._init_cond.dap - 1)
+        irr_results[f'{date}'] = env.action_depths[int(action)]
         done = terminated or truncated
         if done:
             break
-    return rewards
+    return env.simcalyear, rewards, irr_results
 
 
 def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_episode, seed, deterministic):
@@ -122,12 +128,16 @@ class PPO:
         self.validate_step = 1
         self.log_results = True
         self.train_envs_per_batch = 16
+        self.model_type = 'ppo'
         self._init_hyperparameters(hyperparameters)
 
         self.val_years = self.total_years - self.number_of_training_years
 
         self.train_envs = train_envs
         self.val_envs = val_envs
+
+        if self.use_richards:
+            self.model_type += '_richards'
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
         if type(train_envs[0].action_space) is gym.spaces.Box:
@@ -153,6 +163,7 @@ class PPO:
             'batch_returns': [],
             'actor_losses': [],
             'critic_losses': [],
+            'validation_reward': 0.0,
         }
 
     def rollout(self):
@@ -286,6 +297,7 @@ class PPO:
         random.shuffle(without_replacement)
         val_rewards = []
         params = []
+        all_irr_results = {}
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
@@ -293,20 +305,24 @@ class PPO:
             try:
                 with ProcessPoolExecutor(mp_context=ctx) as executor:
                     # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
-                    for reward in executor.map(
+                    for simcalyear, reward, irr_results in executor.map(
                             val_worker_unpacker, params):
                         val_rewards.append(reward)
+                        all_irr_results[simcalyear] = irr_results
             except KeyboardInterrupt:
                 print("Caught KeyboardInterrupt, shutting down workers...")
                 executor.shutdown(wait=False, cancel_futures=True)
                 raise
         else:
             for i, _num in enumerate(without_replacement):
-                reward = validate_results(
+                simcalyear, reward, irr_results = validate_results(
                     self.val_envs[i],
                     self.actor, _num, self.seed + i)
                 val_rewards.append(reward)
-        self.logger['validation_reward'] = sum(val_rewards)/len(val_rewards)
+                all_irr_results[simcalyear] = irr_results
+        with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
+            json.dump(all_irr_results, f, indent=2)
+        self.logger['validation_reward'] = sum(val_rewards)/min(1, len(val_rewards))
 
     def learn(self, total_time_steps):
 
@@ -319,8 +335,8 @@ class PPO:
         while time_steps_so_far < total_time_steps:
             self.actor.eval()
             self.critic.eval()
-            if len(self.val_envs) > 0 and self.counter % self.validate_step == 0:
-                self.validate()
+            # if len(self.val_envs) > 0 and self.counter % self.validate_step == 0:
+            #     self.validate()
 
             (batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go, batch_length,
              batch_vals, batch_dones) = self.rollout()
@@ -418,6 +434,7 @@ class PPO:
                 self.logger['actor_losses'] = []
                 self.logger['critic_losses'] = []
 
+        self.validate()
         return np.mean(all_rewards)
 
 

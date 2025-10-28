@@ -238,7 +238,7 @@ class AquaCropEnv(gym.Env):
         # # observation and action sets
         self.action_depths = []
         if self.observation_set in ['default', ]:
-            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(8,), dtype=np.float32)
+            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(8 + self.days_to_irr * 2, ), dtype=np.float32)
 
         if self.action_set == 'smt4':
             self.action_space = spaces.Box(low=-1., high=1., shape=(4,), dtype=np.float32)
@@ -352,7 +352,6 @@ class AquaCropEnv(gym.Env):
         else:
             dep = 0
 
-        # calculate mean daily precipitation and ETo from last 7 days
         if self.use_richards:
             past_days = min(7, self.model._clock_struct.time_step_counter)
             start = max(0, (self.model._clock_struct.time_step_counter - past_days)*24)
@@ -394,16 +393,18 @@ class AquaCropEnv(gym.Env):
             forecast2 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
 
         # state
-        if self.get_weather_obs:
-            start = self.model._clock_struct.time_step_counter * (24 if self.use_richards else 1)
-            end = start + self.days_to_irr * (24 if self.use_richards else 1)
-            next_weather_obs = self.model.weather_df.values[start:end, 2:4]  # get precipitation and ET0
+        # calculate daily precipitation and ETo for next days_to_irr days excluding first day
+        #if self.get_weather_obs:
+        start = (self.model._clock_struct.time_step_counter + 1) * (24 if self.use_richards else 1)
+        end = start + self.days_to_irr * (24 if self.use_richards else 1)
+        next_weather_obs = self.model.weather_df.values[start:end, 2:4]  # get precipitation and ET0
 
-        # month, day and year
-        month = (self.model._clock_struct.time_span[self.model._clock_struct.time_step_counter]).month
-        day = (self.model._clock_struct.time_span[self.model._clock_struct.time_step_counter]).day
+        if self.use_richards:
+            next_weather_obs_daily = next_weather_obs.reshape(-1, 24, 2).sum(axis=1)
+        else:
+            next_weather_obs_daily = next_weather_obs.copy()
+        forecasts = next_weather_obs_daily.flatten()
 
-        # concatenate all weather variables
 
         if self.observation_set in ['default']:
             forecast = np.concatenate([forecast1, forecastsum, forecast_lag1]).flatten()
@@ -432,6 +433,8 @@ class AquaCropEnv(gym.Env):
                 self.chosen_max_irr_season - InitCond.irr_cum, # amount of water left for irrigation for the season
                 InitCond.DryYield  # Dry Yield
             ]
+            +
+            [f for f in forecasts]
         )
 
         # if self.observation_set in ['default', 'forecast']:

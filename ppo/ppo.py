@@ -6,7 +6,7 @@ from torch.distributions import MultivariateNormal
 import torch
 import random
 from concurrent.futures import ProcessPoolExecutor
-import hashlib
+from torch.optim.lr_scheduler import LinearLR
 from multiprocessing import get_context
 from datetime import datetime, timedelta
 import json
@@ -41,20 +41,21 @@ def get_action(actor, obs, deterministic=False, action_space_type='Box'):
 def validate_results(env, actor, num, seed):
     obs, _ = env.reset(options={'idx_year': num}, seed=num+seed)
     action_type = 'Box' if type(env.action_space) is gym.spaces.Box else 'Discrete'
-    rewards = 0.0
+    reward = 0.0
     done = False
     irr_results = {}
     while not done:
         with torch.no_grad():
             action, log_probs, _ = get_action(actor, obs, True, action_type)
-        obs, rewards, terminated, truncated, _ = env.step(action)
+        obs, rw, terminated, truncated, _ = env.step(action)
+        reward += rw
         date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(
             days=env.model._init_cond.dap - 1)
         irr_results[f'{date}'] = env.action_depths[int(action)]
         done = terminated or truncated
         if done:
             break
-    return env.simcalyear, rewards, irr_results
+    return env.simcalyear, reward, irr_results
 
 
 def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_episode, seed, deterministic):
@@ -70,15 +71,17 @@ def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_epis
     # checksum = hashlib.md5("".join(hashes).encode()).hexdigest()
     # print(f'Worker {num} model checksum: {checksum}')
     action_type = 'Box' if type(env.action_space) is gym.spaces.Box else 'Discrete'
+    reward = 0.0
     for ep_t in range(max_time_steps_per_episode):
         ep_obs.append(obs)
         with torch.no_grad():
             action, log_probs, _ = get_action(actor, obs, deterministic, action_type)
             val = critic(obs).squeeze(-1)
-        obs, rewards, terminated, truncated, _ = env.step(action)
+        obs, rw, terminated, truncated, _ = env.step(action)
+        reward += rw
         done = terminated or truncated
         ep_dones.append(done)
-        ep_rewards.append(rewards)
+        ep_rewards.append(reward)
         ep_acts.append(action)
         ep_log_probs.append(log_probs)
         ep_vals.append(val.item())
@@ -331,6 +334,8 @@ class PPO:
         all_rewards = []
         time_steps_so_far = 0
         iterations_so_far = 0
+        actor_sch = LinearLR(self.actor_optim, start_factor=1.0, end_factor=1e-5, total_iters=total_time_steps)
+        critic_sch = LinearLR(self.critic_optim, start_factor=1.0, end_factor=1e-5, total_iters=total_time_steps)
         # Training Loop
         while time_steps_so_far < total_time_steps:
             self.actor.eval()
@@ -358,12 +363,6 @@ class PPO:
 
             totals = len(batch_length)
             assert (totals % self.batch_size == 0)
-
-            for g in self.actor_optim.param_groups:
-                g['lr'] = self.lr * ((total_time_steps - time_steps_so_far)/total_time_steps)
-
-            for g in self.critic_optim.param_groups:
-                g['lr'] = self.lr * ((total_time_steps - time_steps_so_far)/total_time_steps)
 
             for _ in range(self.n_updates_per_iteration):
                 start = 0
@@ -417,6 +416,9 @@ class PPO:
                 self._log_summary()
 
             self.counter += 1
+
+            actor_sch.step()
+            critic_sch.step()
 
             if iterations_so_far % self.save_freq == 0:
                 if self.use_richards:

@@ -8,9 +8,9 @@ class CriticFeedForwardNN(nn.Module):
     def __init__(self, in_dim, out_dim):
         super().__init__()
         self.model_type = 'CriticFeedforward'
-        self.layer1 = nn.Linear(in_dim, 64)
-        self.layer2 = nn.Linear(64, 64)
-        self.layer3 = nn.Linear(64, out_dim)
+        self.layer1 = nn.Linear(in_dim, 120)
+        self.layer2 = nn.Linear(120, 84)
+        self.layer3 = nn.Linear(84, out_dim)
 
         # Initialize hidden layers with Xavier
         nn.init.xavier_uniform_(self.layer1.weight, gain=nn.init.calculate_gain('tanh'))
@@ -38,9 +38,9 @@ class ActorFeedForwardDiscreteNN(nn.Module):
     def __init__(self, in_dim, out_dim):
         super().__init__()
         self.model_type = 'ActorFeedforwardDisc'
-        self.layer1 = nn.Linear(in_dim, 64)
-        self.layer2 = nn.Linear(64, 64)
-        self.layer3 = nn.Linear(64, out_dim)
+        self.layer1 = nn.Linear(in_dim, 120)
+        self.layer2 = nn.Linear(120, 84)
+        self.layer3 = nn.Linear(84, out_dim)
 
         # Initialize hidden layers with Xavier
         nn.init.xavier_uniform_(self.layer1.weight, gain=nn.init.calculate_gain('tanh'))
@@ -68,9 +68,9 @@ class ActorFeedForwardContNN(nn.Module):
     def __init__(self, in_dim, out_dim):
         super().__init__()
         self.model_type = 'ActorFeedforwardCont'
-        self.layer1 = nn.Linear(in_dim, 64)
-        self.layer2 = nn.Linear(64, 64)
-        self.layer3 = nn.Linear(64, out_dim)
+        self.layer1 = nn.Linear(in_dim, 120)
+        self.layer2 = nn.Linear(120, 84)
+        self.layer3 = nn.Linear(84, out_dim)
         self.log_std = nn.Parameter(torch.zeros(out_dim))
 
         # Initialize hidden layers with Xavier

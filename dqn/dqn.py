@@ -10,16 +10,18 @@ from multiprocessing import get_context
 from buffer import ReplayBuffer
 from datetime import datetime, timedelta
 import json
+from torch.optim.lr_scheduler import ExponentialLR
 ctx = get_context('spawn')
 
 
-def run_episode_and_get_results(env, action, last_done, num, seed):
+def run_episode_and_get_results(env, action, rw, last_done, num, seed):
     if last_done:
         obs, _ = env.reset(options={'idx_year': num}, seed=num + seed)
-        return env, obs, None, 0.0, False
+        return env, obs, 0, 0.0, False
     else:
         obs, reward, terminated, truncated, _ = env.step(action)
-        return env, obs, action, reward, terminated or truncated
+        rw += reward
+        return env, obs, action, rw, terminated or truncated
 
 
 def worker_unpacker(params):
@@ -44,18 +46,19 @@ class DQN:
         self.use_richards = False
 
         self.device = 'cpu'
-        self.batch_size = 256
+        self.batch_size = 64
         self.deterministic = False
-        self.tau = 0.60
-        self.train_frequency = 4
-        self.target_network_frequency = 2
+        self.tau = 1.0
+        self.train_frequency = 16
+        self.target_network_frequency = 1
         self.number_of_training_years = 16
         self.val_envs_n = 4
         self.total_years = 20
         self.validate_step = 1
         self.start_epsilon = 1.0
-        self.end_epsilon = 0.05
+        self.end_epsilon = 0.01
         self.exploration_fraction = 0.5
+        self.max_grad_norm = 0.5
         self.seed = 1
         self.start_time_steps = 1000
         self.model_type = 'dqn'
@@ -82,6 +85,7 @@ class DQN:
         self.target_network = qnetwork(self.obs_dim, self.action_dim)  # evaluates the action
 
         self.optimizer = Adam(self.q_network.parameters(), lr=self.lr)
+        self.scheduler = ExponentialLR(self.optimizer, gamma=0.9999)
         self.target_network.load_state_dict(self.q_network.state_dict())
         self.rb = ReplayBuffer(10000, (self.obs_dim,), device='cpu')
 
@@ -124,7 +128,7 @@ class DQN:
                 date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(days=env.model._init_cond.dap-1)
                 irr_results[env.simcalyear][f'{date}'] = env.action_depths[int(act)]
 
-            (next_obs, rewards, acts, next_dones) = self.run_val_envs_step(actions, dones)
+            (next_obs, rewards, acts, next_dones) = self.run_val_envs_step(actions, rewards, dones)
 
             for i, done in enumerate(next_dones):
                 if done:
@@ -137,13 +141,12 @@ class DQN:
         with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
             json.dump(irr_results, f, indent=2)
 
-
-    def run_envs_step(self, actions, terminated):
+    def run_envs_step(self, actions, rewards, terminated):
         without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
         random.seed(self.counter)
         random.shuffle(without_replacement)
         observations = []
-        rewards = []
+        new_rewards = []
         acts = []
         dones = []
         params = []
@@ -151,7 +154,7 @@ class DQN:
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
-                    (self.train_envs[i], actions[i], terminated[i], _num,
+                    (self.train_envs[i], actions[i], rewards[i], terminated[i], _num,
                      self.seed + i))
             try:
                 with ProcessPoolExecutor() as executor:
@@ -160,7 +163,7 @@ class DQN:
                             worker_unpacker, params):
                         updated_envs.append(updated_env)
                         observations.append(obs)
-                        rewards.append(reward)
+                        new_rewards.append(reward)
                         acts.append(act)
                         dones.append(done)
 
@@ -172,18 +175,18 @@ class DQN:
 
         else:
             for i, _num in enumerate(without_replacement):
-                _, obs, act, reward, done = run_episode_and_get_results(self.train_envs[i], actions[i], terminated[i], _num, self.seed + i)
+                _, obs, act, reward, done = run_episode_and_get_results(self.train_envs[i], actions[i], rewards[i], terminated[i], _num, self.seed + i)
 
                 observations.append(obs)
-                rewards.append(reward)
+                new_rewards.append(reward)
                 acts.append(act)
                 dones.append(done)
 
-        return observations, rewards, acts, dones
+        return observations, new_rewards, acts, dones
 
-    def run_val_envs_step(self, actions, terminated):
+    def run_val_envs_step(self, actions, rewards, terminated):
         observations = []
-        rewards = []
+        new_rewards = []
         acts = []
         dones = []
         params = []
@@ -191,7 +194,7 @@ class DQN:
 
         for i in range(len(self.val_envs)):
             params.append(
-                (self.val_envs[i], actions[i], terminated[i], i,
+                (self.val_envs[i], actions[i], rewards[i], terminated[i], i,
                  self.seed + i))
         try:
             with ProcessPoolExecutor() as executor:
@@ -200,7 +203,7 @@ class DQN:
                         worker_unpacker, params):
                     updated_envs.append(env_updated)
                     observations.append(obs)
-                    rewards.append(reward)
+                    new_rewards.append(reward)
                     acts.append(act)
                     dones.append(done)
 
@@ -211,11 +214,10 @@ class DQN:
             executor.shutdown(wait=False, cancel_futures=True)
             raise
 
-        return observations, rewards, acts, dones
+        return observations, new_rewards, acts, dones
 
 
     def learn(self, total_time_steps):
-        print(f"Learning... Running {self.max_time_steps_per_episode} time steps per episode, ", end='')
         print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
 
         time_steps_so_far = 0
@@ -230,13 +232,14 @@ class DQN:
             obs.append(ob)
 
         dones = [False] * len(obs)
+        rewards = [0] * len(obs)
         # Training Loop
         while time_steps_so_far < total_time_steps:
             self.epsilon = linear_schedule(self.start_epsilon, self.end_epsilon,
                                            self.exploration_fraction * total_time_steps, time_steps_so_far)
 
             if random.random() < self.epsilon:
-                actions = np.random.randint(0, len(self.train_envs[0].action_depths), size=len(self.train_envs))
+                actions = np.random.randint(0, self.action_dim, size=len(obs))
             else:
                 q_values = self.q_network(torch.Tensor(obs).to(self.device))
                 actions = torch.argmax(q_values, dim=1).cpu().numpy()
@@ -244,7 +247,7 @@ class DQN:
             # if self.counter % self.validate_step == 0:
             #     self.validate()
 
-            (next_obs, rewards, acts, next_dones) = self.run_envs_step(actions, dones)
+            (next_obs, rewards, acts, next_dones) = self.run_envs_step(actions, rewards, dones)
 
             for i, done in enumerate(next_dones):
                 if done:
@@ -254,8 +257,8 @@ class DQN:
                 episode_rewards = episode_rewards[-20:]
 
             for i in range(len(next_obs)):
-                if not dones[i]:
-                    self.rb.add(obs[i], acts[i], rewards[i], next_obs[i], next_dones[i])
+                #if not dones[i]:
+                self.rb.add(state=obs[i], action=acts[i], reward=rewards[i], next_state=next_obs[i], done=next_dones[i])
 
             obs = next_obs
             dones = next_dones
@@ -264,15 +267,20 @@ class DQN:
                 if time_steps_so_far % self.train_frequency == 0:
                     data = self.rb.sample(self.batch_size)
                     with torch.no_grad():
-                        target_max, _ = self.target_network(data['next_state']).max(dim=1)
-                        td_target = data['reward'] + self.gamma * target_max * (1 - data['done'].float())
+                        best_actions = self.q_network(data['next_state']).argmax(dim=1)
+                        q_values_from_target = self.target_network(data['next_state'])
+                        target_q = q_values_from_target.gather(1, best_actions.unsqueeze(1)).squeeze()
+                        # target_max, _ = self.target_network(data['next_state']).max(dim=1)
+                        td_target = data['reward'] + self.gamma * target_q * (1 - data['done'].float())
 
                     old_val = self.q_network(data['state']).gather(1, data['action'].unsqueeze(1)).squeeze()
                     loss = torch.nn.MSELoss()(td_target, old_val)
 
                     self.optimizer.zero_grad()
                     loss.backward()
+                    torch.nn.utils.clip_grad_norm_(self.q_network.parameters(), self.max_grad_norm)
                     self.optimizer.step()
+                    self.scheduler.step()
 
                     self.logger['time_steps_so_far'] = time_steps_so_far
                     self.logger['td_loss_val'] = loss.item()
@@ -296,15 +304,12 @@ class DQN:
 
             time_steps_so_far += len(obs)
 
-        self.run_evaluation()
+        # self.run_evaluation()
 
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1
-        self.max_time_steps_per_episode = 30
-        self.n_updates_per_iteration = 10
         self.lr = 0.005
         self.gamma = 0.95
-        self.clip = 0.2
 
         self.seed = 45
         self.save_freq = 10

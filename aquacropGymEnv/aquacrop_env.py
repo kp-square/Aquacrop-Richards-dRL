@@ -35,9 +35,9 @@ south_carolina_cotton_config = dict(
     irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
-    crop_price=2100,  # $/ton - Example cotton price (adjust to current market price)
-    irrigation_cost=5.2,  # $/ha-mm - Example cost (adjust to local SC costs)
-    fixed_cost=2000,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
+    crop_price=1270,  # $/ton - Example cotton price (adjust to current market price)
+    irrigation_cost=2.0,  # $/ha-mm - Example cost (adjust to local SC costs)
+    fixed_cost=1050,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
     normalize_obs=True,
@@ -573,18 +573,15 @@ class AquaCropEnv(gym.Env):
             self.tsteps += 1
 
             # calculate profit
-            end_reward = (self.CROP_PRICE * self.model._outputs.final_stats['Dry yield (tonne/ha)'].mean() - self.FIXED_COST)
-            self.cumulative_reward += end_reward
+            reward = (self.CROP_PRICE * self.model._outputs.final_stats['Dry yield (tonne/ha)'].mean() - self.FIXED_COST)
             # keep track of best rewards in each season
             rew = self.cumulative_reward - self.best[self.chosen - self.sim_start_year]
 
             if rew > 0:
-                self.best[self.chosen - self.sim_start_year] = end_reward
+                self.best[self.chosen - self.sim_start_year] = reward
             if self.tsteps % 100 == 0:
                 self.total_best = self.best * 1
                 # print(self.chosen,self.tsteps,self.best[:self.year2].mean())
-            reward = self.cumulative_reward
-            self.cumulative_reward = 0.0
             # scale reward
             # if self.eval:
             #     reward = end_reward * 1000

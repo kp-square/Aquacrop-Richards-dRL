@@ -33,28 +33,28 @@ def train(train_envs, val_envs, hyperparameters, qnet_model):
     else:
         print(f'Training from scratch.', flush=True)
 
-    model.learn(total_time_steps=50_000)
+    model.learn(total_time_steps=500_000)
 
 
 def main(args):
     hyperparameters = {
         'train_envs_per_batch': 16,
         'val_envs_n': 5,
-        'start_time_steps': 800,
-        'target_network_frequency': 256,
+        'start_time_steps': 5000,
+        'target_network_frequency': 512,
         'number_of_training_years': 16,
         'total_years': 21,
         'gamma': 0.99,
-        'train_frequency': 64,
-        'batch_size': 512,
-        'lr': 1.0e-04,
-        'epsilon': 0.5,
-        'tau': 0.001,
-        'ent_coef': 4.50e-04,
+        'train_frequency': 16,
+        'batch_size': 256,
+        'lr': 1.0e-03,
+        'exploration_fraction': 0.5,
+        'tau': 1.0,
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel
     }
+
     use_richards = args.use_richards
     action_set = args.action_set
     assert(action_set in ['depth', 'binary', 'depth_discreet'])

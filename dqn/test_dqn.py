@@ -29,7 +29,7 @@ def train(train_envs, val_envs, hyperparameters, qnet_model):
     else:
         print('Training from scratch.', flush=True)
 
-    model.learn(total_time_steps=500_000)
+    model.learn(total_time_steps=300_000)
 
 
 def main(args):
@@ -43,7 +43,7 @@ def main(args):
         'gamma': 0.99,
         'exploration_fraction': 0.5,
         'train_frequency': 16,
-        'batch_size': 256,
+        'batch_size': 512,
         'lr': 1e-03,
         'tau': 1.0,
         'seed': args.seed,

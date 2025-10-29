@@ -46,7 +46,7 @@ def main(args):
         'total_years': 21,
         'gamma': 0.99,
         'train_frequency': 16,
-        'batch_size': 256,
+        'batch_size': 512,
         'lr': 1.0e-03,
         'exploration_fraction': 0.5,
         'tau': 1.0,

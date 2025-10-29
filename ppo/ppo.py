@@ -41,21 +41,21 @@ def get_action(actor, obs, deterministic=False, action_space_type='Box'):
 def validate_results(env, actor, num, seed):
     obs, _ = env.reset(options={'idx_year': num}, seed=num+seed)
     action_type = 'Box' if type(env.action_space) is gym.spaces.Box else 'Discrete'
-    reward = 0.0
+    rewards = []
     done = False
     irr_results = {}
     while not done:
         with torch.no_grad():
             action, log_probs, _ = get_action(actor, obs, True, action_type)
-        obs, rw, terminated, truncated, _ = env.step(action)
-        reward += rw
+        obs, reward, terminated, truncated, _ = env.step(action)
+        rewards.append(reward)
         date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(
             days=env.model._init_cond.dap - 1)
         irr_results[f'{date}'] = env.action_depths[int(action)]
         done = terminated or truncated
         if done:
             break
-    return env.simcalyear, reward, irr_results
+    return env.simcalyear, sum(rewards), irr_results
 
 
 def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_episode, seed, deterministic):
@@ -77,8 +77,7 @@ def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_epis
         with torch.no_grad():
             action, log_probs, _ = get_action(actor, obs, deterministic, action_type)
             val = critic(obs).squeeze(-1)
-        obs, rw, terminated, truncated, _ = env.step(action)
-        reward += rw
+        obs, reward, terminated, truncated, _ = env.step(action)
         done = terminated or truncated
         ep_dones.append(done)
         ep_rewards.append(reward)
@@ -346,6 +345,8 @@ class PPO:
             (batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go, batch_length,
              batch_vals, batch_dones) = self.rollout()
 
+            final_rewards = [x[-1] for x in batch_rewards]
+
             self.actor.train()
             self.critic.train()
             time_steps_so_far += np.sum(batch_length)
@@ -478,8 +479,8 @@ class PPO:
         t_so_far = self.logger['time_steps_so_far']
         i_so_far = self.logger['iterations_so_far']
         avg_ep_lens = np.mean(self.logger['batch_lengths'])
-        avg_ep_rewards = np.mean([np.max(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
-        max_reward = np.max([np.max(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
+        avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
+        max_reward = np.max([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
         avg_actor_loss = np.mean([np.mean(losses) for losses in self.logger['actor_losses']])
         avg_critic_loss = np.mean([np.mean(losses) for losses in self.logger['critic_losses']])
         avg_validation_reward = self.logger['validation_reward']

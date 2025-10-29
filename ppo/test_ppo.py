@@ -110,7 +110,7 @@ if __name__ == '__main__':
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--actor_model", type=str, required=False, default='')
     parser.add_argument("--critic_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=70)
+    parser.add_argument("--seed", type=int, required=False, default=71)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
     parser.add_argument("--env_name", type=str, required=False, default='CartPole-v1')

@@ -14,14 +14,13 @@ from torch.optim.lr_scheduler import ExponentialLR
 ctx = get_context('spawn')
 
 
-def run_episode_and_get_results(env, action, rw, last_done, num, seed):
+def run_episode_and_get_results(env, action, last_done, num, seed):
     if last_done:
         obs, _ = env.reset(options={'idx_year': num}, seed=num + seed)
         return env, obs, 0, 0.0, False
     else:
         obs, reward, terminated, truncated, _ = env.step(action)
-        rw += reward
-        return env, obs, action, rw, terminated or truncated
+        return env, obs, action, reward, terminated or truncated
 
 
 def worker_unpacker(params):
@@ -128,7 +127,7 @@ class DQN:
                 date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(days=env.model._init_cond.dap-1)
                 irr_results[env.simcalyear][f'{date}'] = env.action_depths[int(act)]
 
-            (next_obs, rewards, acts, next_dones) = self.run_val_envs_step(actions, rewards, dones)
+            (next_obs, rewards, acts, next_dones) = self.run_val_envs_step(actions, dones)
 
             for i, done in enumerate(next_dones):
                 if done:
@@ -141,20 +140,20 @@ class DQN:
         with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
             json.dump(irr_results, f, indent=2)
 
-    def run_envs_step(self, actions, rewards, terminated):
+    def run_envs_step(self, actions, terminated):
         without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
         random.seed(self.counter)
         random.shuffle(without_replacement)
         observations = []
-        new_rewards = []
         acts = []
         dones = []
         params = []
         updated_envs = []
+        rewards = []
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
-                    (self.train_envs[i], actions[i], rewards[i], terminated[i], _num,
+                    (self.train_envs[i], actions[i], terminated[i], _num,
                      self.seed + i))
             try:
                 with ProcessPoolExecutor() as executor:
@@ -163,7 +162,7 @@ class DQN:
                             worker_unpacker, params):
                         updated_envs.append(updated_env)
                         observations.append(obs)
-                        new_rewards.append(reward)
+                        rewards.append(reward)
                         acts.append(act)
                         dones.append(done)
 
@@ -175,18 +174,18 @@ class DQN:
 
         else:
             for i, _num in enumerate(without_replacement):
-                _, obs, act, reward, done = run_episode_and_get_results(self.train_envs[i], actions[i], rewards[i], terminated[i], _num, self.seed + i)
+                _, obs, act, reward, done = run_episode_and_get_results(self.train_envs[i], actions[i], terminated[i], _num, self.seed + i)
 
                 observations.append(obs)
-                new_rewards.append(reward)
+                rewards.append(reward)
                 acts.append(act)
                 dones.append(done)
 
-        return observations, new_rewards, acts, dones
+        return observations, rewards, acts, dones
 
-    def run_val_envs_step(self, actions, rewards, terminated):
+    def run_val_envs_step(self, actions, terminated):
         observations = []
-        new_rewards = []
+        rewards = []
         acts = []
         dones = []
         params = []
@@ -194,7 +193,7 @@ class DQN:
 
         for i in range(len(self.val_envs)):
             params.append(
-                (self.val_envs[i], actions[i], rewards[i], terminated[i], i,
+                (self.val_envs[i], actions[i], terminated[i], i,
                  self.seed + i))
         try:
             with ProcessPoolExecutor() as executor:
@@ -203,7 +202,7 @@ class DQN:
                         worker_unpacker, params):
                     updated_envs.append(env_updated)
                     observations.append(obs)
-                    new_rewards.append(reward)
+                    rewards.append(reward)
                     acts.append(act)
                     dones.append(done)
 
@@ -214,7 +213,7 @@ class DQN:
             executor.shutdown(wait=False, cancel_futures=True)
             raise
 
-        return observations, new_rewards, acts, dones
+        return observations, rewards, acts, dones
 
 
     def learn(self, total_time_steps):
@@ -232,7 +231,6 @@ class DQN:
             obs.append(ob)
 
         dones = [False] * len(obs)
-        rewards = [0] * len(obs)
         # Training Loop
         while time_steps_so_far < total_time_steps:
             self.epsilon = linear_schedule(self.start_epsilon, self.end_epsilon,
@@ -247,11 +245,11 @@ class DQN:
             # if self.counter % self.validate_step == 0:
             #     self.validate()
 
-            (next_obs, rewards, acts, next_dones) = self.run_envs_step(actions, rewards, dones)
+            (next_obs, rewards, acts, next_dones) = self.run_envs_step(actions, dones)
 
             for i, done in enumerate(next_dones):
                 if done:
-                    episode_rewards.append(rewards[i])
+                    episode_rewards.append(sum(rewards))
 
             if len(episode_rewards) > 20:
                 episode_rewards = episode_rewards[-20:]

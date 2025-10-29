@@ -178,14 +178,14 @@ class PPO:
         batch_vals = []
         without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
         random.seed(self.counter)
-        random.shuffle(without_replacement)
+        #random.shuffle(without_replacement)
         params = []
         updated_envs = []
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
                     (self.train_envs[i], self.actor, self.critic, _num, self.max_time_steps_per_episode,
-                     self.seed + i, self.deterministic))
+                     self.seed, self.deterministic))
             try:
                 with ProcessPoolExecutor(mp_context=ctx) as executor:
                     # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
@@ -210,7 +210,7 @@ class PPO:
 
                 _, ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals \
                     = run_episode_and_get_results(self.train_envs[i], self.actor, self.critic, _num,
-                                                  self.max_time_steps_per_episode, self.seed+i, self.deterministic)
+                                                  self.max_time_steps_per_episode, self.seed, self.deterministic)
 
                 batch_obs.extend(ep_obs)
                 batch_acts.extend(ep_acts)
@@ -296,7 +296,7 @@ class PPO:
     def validate(self):
         without_replacement = [self.number_of_training_years + (i % self.val_years) for i in (range(self.val_envs_n))]
         random.seed(self.counter)
-        random.shuffle(without_replacement)
+        # random.shuffle(without_replacement)
         val_rewards = []
         params = []
         all_irr_results = {}

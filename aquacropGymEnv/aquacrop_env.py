@@ -40,8 +40,8 @@ south_carolina_cotton_config = dict(
     fixed_cost=1050,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
-    normalize_obs=True,
-    normalize_reward=True,
+    normalize_obs=False,
+    normalize_reward=False,
     action_set='binary',
     forecast_lead_time=7,  # number of days perfect forecast if using observation set x
     evaluation_run=False,
@@ -297,13 +297,13 @@ class AquaCropEnv(gym.Env):
 
         # create and initialize model
 
-        self.month = self.planting_month + self.np_random.integers(0, 2)
-        self.day = self.planting_day + self.np_random.integers(0, 25)
+        self.month = self.planting_month #+ self.np_random.integers(0, 2)
+        self.day = self.planting_day #+ self.np_random.integers(0, 25)
 
         soil_copy = copy.deepcopy(self.soil)
         crop_copy = copy.deepcopy(self.crop)
         crop_copy.planting_date = f'{self.month}/{self.day}'
-        init_wc_value = (self.np_random.integers(70, 100)/100) * self.soil.profile.th_fc
+        init_wc_value =  self.soil.profile.th_fc #* (self.np_random.integers(70, 100)/100)
         self.model = AquaCropModel(f'{self.simcalyear}/{self.month}/{self.day}', f'{self.simcalyear}/12/31',
                                    self.wdf, soil_copy, crop_copy,
                                    irrigation_management=IrrigationManagement(irrigation_method=5,

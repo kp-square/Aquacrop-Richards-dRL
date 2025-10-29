@@ -145,7 +145,7 @@ class DQN:
     def run_envs_step(self, actions, cum_rewards, terminated):
         without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
         random.seed(self.counter)
-        random.shuffle(without_replacement)
+        # random.shuffle(without_replacement)
         observations = []
         acts = []
         dones = []
@@ -157,7 +157,7 @@ class DQN:
             for i, _num in enumerate(without_replacement):
                 params.append(
                     (self.train_envs[i], actions[i], cum_rewards[i], terminated[i], _num,
-                     self.seed + i))
+                     self.seed))
             try:
                 with ProcessPoolExecutor() as executor:
                     # pass self.envs is list of env, without_replacement is list of num
@@ -178,7 +178,7 @@ class DQN:
 
         else:
             for i, _num in enumerate(without_replacement):
-                _, obs, act, reward, cum_reward, done = run_episode_and_get_results(self.train_envs[i], actions[i], cum_rewards[i], terminated[i], _num, self.seed + i)
+                _, obs, act, reward, cum_reward, done = run_episode_and_get_results(self.train_envs[i], actions[i], cum_rewards[i], terminated[i], _num, self.seed)
 
                 observations.append(obs)
                 rewards.append(reward)
@@ -199,7 +199,7 @@ class DQN:
         for i in range(len(self.val_envs)):
             params.append(
                 (self.val_envs[i], actions[i], cum_rewards[i], terminated[i], i,
-                 self.seed + i))
+                 self.seed))
         try:
             with ProcessPoolExecutor() as executor:
                 # pass self.envs is list of env, without_replacement is list of num
@@ -231,7 +231,7 @@ class DQN:
 
         # reset environments
         without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
-        random.shuffle(without_replacement)
+        #random.shuffle(without_replacement)
         for i, _num in enumerate(without_replacement):
             ob, _ = self.train_envs[i].reset(options={'idx_year': _num})
             obs.append(ob)

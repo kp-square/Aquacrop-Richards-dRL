@@ -151,7 +151,7 @@ class PPO:
         self.critic = critic_class(self.obs_dim, 1)  # evaluates the action
 
         self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
-        self.critic_optim = Adam(self.critic.parameters(), lr=self.lr)
+        self.critic_optim = Adam(self.critic.parameters(), lr=0.2)
 
         self.cov_var = torch.full(size=(self.action_dim,), fill_value=0.5)
         self.covariance_matrix = torch.diag(self.cov_var)

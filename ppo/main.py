@@ -1,8 +1,8 @@
 import types
 
-from ppo import PPO
-from eval_policy import eval_policy
-from network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
+from .ppo import PPO
+from .eval_policy import eval_policy
+from .network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -146,19 +146,19 @@ def test(train_envs, val_envs, actor_model):
 
 def main(args):
     hyperparameters = {
-        'train_time_steps': 200_000,
+        'train_time_steps': 3_00_000,
         'train_envs_per_batch': 16,
         'val_envs_n': 5,
         'max_time_steps_per_episode': 30,
         'number_of_training_years': 16,
         'total_years': 21,
-        'gamma': 0.99,
+        'gamma': 1.0,
         'n_updates_per_iteration': 5,
-        'batch_size': 2,
-        'lr': 1.0e-03,
+        'batch_size': 8,
+        'lr': 1.0e-04,
         'clip': 0.2,
-        'lamda': 0.99,
-        'ent_coef': 0.001,
+        'lamda': 0.95,
+        'ent_coef': 0.05,
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel

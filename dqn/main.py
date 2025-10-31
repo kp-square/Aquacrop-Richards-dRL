@@ -1,7 +1,7 @@
 import types
 
-from dqn import DQN
-from network import QNetwork
+from .dqn import DQN
+from .network import QNetwork
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -33,7 +33,7 @@ def train(train_envs, val_envs, hyperparameters, qnet_model):
     else:
         print(f'Training from scratch.', flush=True)
 
-    model.learn(total_time_steps=500_000)
+    model.learn(total_time_steps=3_00_000)
 
 
 def main(args):
@@ -41,14 +41,15 @@ def main(args):
         'train_envs_per_batch': 16,
         'val_envs_n': 5,
         'start_time_steps': 5000,
-        'target_network_frequency': 512,
+        'target_network_frequency': 1024,
         'number_of_training_years': 16,
         'total_years': 21,
-        'gamma': 0.99,
+        'gamma': 1.0,
         'train_frequency': 16,
-        'batch_size': 512,
+        'batch_size': 128,
         'lr': 1.0e-03,
         'exploration_fraction': 0.5,
+        'end_epsilon': 0.05,
         'tau': 1.0,
         'seed': args.seed,
         'use_richards': args.use_richards,

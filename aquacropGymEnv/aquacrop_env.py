@@ -36,11 +36,11 @@ south_carolina_cotton_config = dict(
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
     crop_price=1270,  # $/ton - Example cotton price (adjust to current market price)
-    irrigation_cost=2.0,  # $/ha-mm - Example cost (adjust to local SC costs)
+    irrigation_cost=1.0,  # $/ha-mm - Example cost (adjust to local SC costs)
     fixed_cost=1050,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
-    normalize_obs=False,
+    normalize_obs=True,
     normalize_reward=False,
     action_set='binary',
     forecast_lead_time=7,  # number of days perfect forecast if using observation set x
@@ -576,7 +576,7 @@ class AquaCropEnv(gym.Env):
             self.tsteps += 1
 
             # calculate profit
-            reward = (self.CROP_PRICE * self.model._outputs.final_stats['Dry yield (tonne/ha)'].mean() - self.FIXED_COST)
+            reward = (self.CROP_PRICE * self.model._outputs.final_stats['Dry yield (tonne/ha)'].mean() * 0.35 - self.FIXED_COST)
             # keep track of best rewards in each season
             rew = self.cumulative_reward - self.best[self.chosen - self.sim_start_year]
 

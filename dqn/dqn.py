@@ -7,7 +7,7 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 from multiprocessing import get_context
-from buffer import ReplayBuffer
+from .buffer import ReplayBuffer
 from datetime import datetime, timedelta
 import json
 from torch.optim.lr_scheduler import ExponentialLR
@@ -56,7 +56,7 @@ class DQN:
         self.total_years = 20
         self.validate_step = 1
         self.start_epsilon = 1.0
-        self.end_epsilon = 0.01
+        self.end_epsilon = 0.1
         self.exploration_fraction = 0.5
         self.max_grad_norm = 0.5
         self.seed = 1
@@ -309,7 +309,7 @@ class DQN:
 
             time_steps_so_far += len(obs)
 
-        # self.run_evaluation()
+        self.run_evaluation()
 
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1

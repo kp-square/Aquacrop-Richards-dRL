@@ -51,6 +51,7 @@ south_carolina_cotton_config = dict(
     use_richards=True,
     soil_texture={'soil_types':['SandyLoam'], 'depths':[3.0], 'sand':[75], 'silt':[10], 'clay':[15]},
     get_weather_obs=False,
+    use_intermediate_reward=False
 )
 
 
@@ -190,6 +191,7 @@ class AquaCropEnv(gym.Env):
         self.use_richards = config["use_richards"]
         self.soil_texture = config["soil_texture"]
         self.get_weather_obs = config["get_weather_obs"]
+        self.use_intermediate_reward = config["use_intermediate_reward"]
         self.np_random = None
 
         # randomly drawn weather year
@@ -222,7 +224,6 @@ class AquaCropEnv(gym.Env):
         #     self.soil = soil
 
         self.tsteps = 0
-        self.cumulative_reward = 0
         # observation normalization
 
         self.mean = 0
@@ -256,7 +257,8 @@ class AquaCropEnv(gym.Env):
 
         self.normalize_obs_obj = RunningMeanStd(shape=self.observation_space.shape)
         self.normalize_reward_obj = RunningMeanStd(shape=(1,))
-        self.discounted_reward = 0
+        self.cumulative_reward = 0
+
 
 
 
@@ -270,6 +272,7 @@ class AquaCropEnv(gym.Env):
         """
         re-initialize model and return first observation
         """
+        self.cumulative_reward = 0
         self.tsteps = 0
         self.wdf = self.gendf
         self.np_random, seed = seeding.np_random()
@@ -485,29 +488,31 @@ class AquaCropEnv(gym.Env):
         calculate and return profit at end of season in terms of thousands
 
         """
-        step_reward = 0.0
         # if choosing discrete depths
         terminated, truncated = False, False
-        if self.action_set in ['depth_discreet']:
-            depth = self.action_depths[int(action)]
+        step_reward = 0.0
 
-            self.model._param_struct.IrrMngt.depth = depth
+        action_depth = 0.0
+        new_smt = None
+        if self.action_set in ['depth_discreet']:
+            action_depth = self.action_depths[int(action)]
+            self.model._param_struct.IrrMngt.depth = action_depth
 
         # if making binary yes/no irrigation decisions
 
         elif self.action_set in ['binary']:
             if action == 1:
-                depth = self.max_irr  # apply max irr
+                action_depth = self.max_irr  # apply max irr
             else:
-                depth = 0
+                action_depth = 0
 
-            self.model._param_struct.IrrMngt.depth = depth
+            self.model._param_struct.IrrMngt.depth = action_depth
 
-        # if spefiying depth from continuous range
+        # if specifying depth from continuous range
 
         elif self.action_set in ['depth']:
-            depth = np.clip(action[0]*self.max_irr, 0, self.max_irr)
-            self.model._param_struct.IrrMngt.depth = depth
+            action_depth = np.clip(action[0]*self.max_irr, 0, self.max_irr)
+            self.model._param_struct.IrrMngt.depth = action_depth
 
         # if deciding on soil-moisture targets
 
@@ -517,13 +522,9 @@ class AquaCropEnv(gym.Env):
 
         start_day = self.model._init_cond.dap
 
-        step_reward -= self.model._param_struct.IrrMngt.depth * self.IRRIGATION_COST
-        self.cumulative_reward += step_reward
-
         for i in range(self.days_to_irr):
 
             # apply depth next day, and no more events till next decision
-
             if self.action_set in ['depth_discreet', 'binary', 'depth']:
                 self.irr_sched.append(self.model._param_struct.IrrMngt.depth)
                 self.model.run_model(initialize_model=False)
@@ -542,18 +543,20 @@ class AquaCropEnv(gym.Env):
 
                 gs = int(self.model._init_cond.growth_stage) - 1
                 if gs < 0 or gs > 3:
-                    depth = 0
+                    action_depth = 0
                 else:
                     if 1 - dep < (new_smt[gs]) / 100:
-                        depth = np.clip(self.model._init_cond.depletion, 0, self.max_irr)
+                        action_depth = np.clip(self.model._init_cond.depletion, 0, self.max_irr)
                     else:
-                        depth = 0
+                        action_depth = 0
 
-                self.model._param_struct.IrrMngt.depth = depth
+                self.model._param_struct.IrrMngt.depth = action_depth
                 self.irr_sched.append(self.model._param_struct.IrrMngt.depth)
 
                 self.model.run_model(initialize_model=False)
 
+            step_reward -= action_depth * self.IRRIGATION_COST
+            action_depth = 0.0
             # termination conditions
 
             if self.model._clock_struct.model_is_finished is True:
@@ -564,10 +567,9 @@ class AquaCropEnv(gym.Env):
                 # end of season
                 break
 
+        self.cumulative_reward += step_reward
 
         done = self.model._clock_struct.model_is_finished
-
-        reward = 0  # daily_reward
 
         state = self.get_obs(self.model._init_cond)
 
@@ -577,9 +579,10 @@ class AquaCropEnv(gym.Env):
 
             # calculate profit
             reward = (self.CROP_PRICE * self.model._outputs.final_stats['Dry yield (tonne/ha)'].mean() * 0.35 - self.FIXED_COST)
+            self.cumulative_reward += reward
+
             # keep track of best rewards in each season
             rew = self.cumulative_reward - self.best[self.chosen - self.sim_start_year]
-
             if rew > 0:
                 self.best[self.chosen - self.sim_start_year] = reward
             if self.tsteps % 100 == 0:
@@ -590,11 +593,14 @@ class AquaCropEnv(gym.Env):
             #     reward = end_reward * 1000
             # else:
             #     reward = end_reward
+            reward += step_reward
+
+            reward = reward if self.use_intermediate_reward else self.cumulative_reward
         else:
-            reward = step_reward
+            reward = step_reward if self.use_intermediate_reward else 0.0
 
         if self.normalize_reward:
-            reward = reward/200
+            reward = reward/20
 
         return state, reward, terminated, truncated, dict()
 

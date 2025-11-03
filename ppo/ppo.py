@@ -112,7 +112,7 @@ def val_worker_unpacker(params):
 
 
 class PPO:
-    def __init__(self, policy_class, critic_class, train_envs, val_envs, **hyperparameters):
+    def __init__(self, policy_class, critic_class, train_envs, **hyperparameters):
         assert (type(train_envs[0].observation_space) is gym.spaces.Box)
         assert (type(train_envs[0].action_space) is gym.spaces.Box or type(train_envs[0].action_space) is gym.spaces.Discrete)
         self.parallel = False
@@ -136,7 +136,6 @@ class PPO:
         self.val_years = self.total_years - self.number_of_training_years
 
         self.train_envs = train_envs
-        self.val_envs = val_envs
 
         if self.use_richards:
             self.model_type += '_richards'
@@ -151,7 +150,7 @@ class PPO:
         self.critic = critic_class(self.obs_dim, 1)  # evaluates the action
 
         self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
-        self.critic_optim = Adam(self.critic.parameters(), lr=0.2)
+        self.critic_optim = Adam(self.critic.parameters(), lr=1e-3)
 
         self.cov_var = torch.full(size=(self.action_dim,), fill_value=0.5)
         self.covariance_matrix = torch.diag(self.cov_var)
@@ -178,7 +177,7 @@ class PPO:
         batch_vals = []
         without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
         random.seed(self.counter)
-        #random.shuffle(without_replacement)
+        random.shuffle(without_replacement)
         params = []
         updated_envs = []
         if self.parallel:
@@ -303,7 +302,7 @@ class PPO:
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
-                    (self.val_envs[i], self.actor, _num, self.seed + i))
+                    (self.train_envs[i], self.actor, _num, self.seed + i))
             try:
                 with ProcessPoolExecutor(mp_context=ctx) as executor:
                     # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
@@ -318,7 +317,7 @@ class PPO:
         else:
             for i, _num in enumerate(without_replacement):
                 simcalyear, reward, irr_results = validate_results(
-                    self.val_envs[i],
+                    self.train_envs[i],
                     self.actor, _num, self.seed + i)
                 val_rewards.append(reward)
                 all_irr_results[simcalyear] = irr_results
@@ -382,16 +381,16 @@ class PPO:
                     ratios = torch.exp(log_ratios)
                     approx_kl = ((ratios - 1) - log_ratios).mean()
                     approx_kls.append(approx_kl.detach().numpy())
-                    surr_1 = ratios * advantages[start:end]
+                    actor_loss_1 = ratios * advantages[start:end]
 
                     # compute clipped value
-                    surr_2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * advantages[start:end]
+                    actor_loss_2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * advantages[start:end]
 
-                    actor_loss = -torch.min(surr_1, surr_2).mean()
+                    L_clipped = -torch.min(actor_loss_1, actor_loss_2).mean()
                     critic_loss = torch.nn.MSELoss()(critic_values, targets[start:end])
 
                     entropy_loss = entropy.mean()
-                    actor_loss = actor_loss - self.ent_coef * entropy_loss
+                    actor_loss = L_clipped - self.ent_coef * entropy_loss
 
                     self.actor_optim.zero_grad()
                     actor_loss.backward()

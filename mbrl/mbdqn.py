@@ -54,7 +54,7 @@ class MBDQN:
         self.device = 'cpu'
         self.batch_size = 256
         self.deterministic = False
-        self.tau = 0.60
+        self.tau = 1.0
         self.train_frequency = 4
         self.target_network_frequency = 2
         self.number_of_training_years = 16
@@ -100,7 +100,7 @@ class MBDQN:
         multiplier = 1
         if self.use_richards:
             multiplier = 24
-        self.train_buffer = ReplayBuffer(10000, state_shape=(self.obs_dim,), ext_obs_shape=(7*multiplier,2))
+        self.train_buffer = ReplayBuffer(10000, state_shape=(self.obs_dim,), ext_obs_shape=(7 * multiplier,2))
 
         self.model = DynamicsModel(2,7*multiplier, self.obs_dim)
 

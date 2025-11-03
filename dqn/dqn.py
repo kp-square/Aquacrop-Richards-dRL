@@ -7,7 +7,7 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 from multiprocessing import get_context
-from .buffer import ReplayBuffer
+from buffer import ReplayBuffer
 from datetime import datetime, timedelta
 import json
 from torch.optim.lr_scheduler import ExponentialLR
@@ -39,7 +39,7 @@ def linear_schedule(start_e: float, end_e: float, duration: int, t: int):
 
 
 class DQN:
-    def __init__(self, qnetwork, train_envs, val_envs, **hyperparameters):
+    def __init__(self, qnetwork, train_envs, **hyperparameters):
         assert (type(train_envs[0].observation_space) is gym.spaces.Box)
         assert (type(train_envs[0].action_space) is gym.spaces.Discrete)
         self.parallel = False
@@ -67,7 +67,6 @@ class DQN:
         self.val_years = self.total_years - self.number_of_training_years
 
         self.train_envs = train_envs
-        self.val_envs = val_envs
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
 
@@ -85,7 +84,7 @@ class DQN:
         self.target_network = qnetwork(self.obs_dim, self.action_dim)  # evaluates the action
 
         self.optimizer = Adam(self.q_network.parameters(), lr=self.lr)
-        self.scheduler = ExponentialLR(self.optimizer, gamma=0.9999)
+        self.scheduler = ExponentialLR(self.optimizer, gamma=0.9995)
         self.target_network.load_state_dict(self.q_network.state_dict())
         self.rb = ReplayBuffer(10000, (self.obs_dim,), device='cpu')
 
@@ -113,9 +112,9 @@ class DQN:
         irr_results = {}
 
         for i, _num in enumerate(without_replacement):
-            ob, _ = self.val_envs[i].reset(options={'idx_year': _num})
+            ob, _ = self.train_envs[i].reset(options={'idx_year': _num})
             obs.append(ob)
-            irr_results[self.val_envs[i].simcalyear] = {}
+            irr_results[self.train_envs[i].simcalyear] = {}
             #weather_obs.append(weather_df)
         dones = [False] * len(obs)
         cum_rewards = [0] * len(obs)
@@ -125,7 +124,7 @@ class DQN:
             actions = torch.argmax(q_values, dim=1).cpu().numpy()
 
             for env_id, act in enumerate(actions):
-                env = self.val_envs[env_id]
+                env = self.train_envs[env_id]
                 date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(days=env.model._init_cond.dap-1)
                 irr_results[env.simcalyear][f'{date}'] = env.action_depths[int(act)]
 
@@ -136,7 +135,7 @@ class DQN:
                     episode_rewards.append(cum_rewards[i])
             obs = next_obs
 
-            if len(episode_rewards) == len(self.val_envs):
+            if len(episode_rewards) == self.val_envs_n:
                 break
 
         with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
@@ -145,7 +144,7 @@ class DQN:
     def run_envs_step(self, actions, cum_rewards, terminated):
         without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
         random.seed(self.counter)
-        # random.shuffle(without_replacement)
+        random.shuffle(without_replacement)
         observations = []
         acts = []
         dones = []
@@ -196,9 +195,10 @@ class DQN:
         params = []
         updated_envs = []
         new_cum_rewards = []
-        for i in range(len(self.val_envs)):
+        val_envs = self.train_envs[:self.val_envs_n]
+        for i in range(self.val_envs_n):
             params.append(
-                (self.val_envs[i], actions[i], cum_rewards[i], terminated[i], i,
+                (val_envs[i], actions[i], cum_rewards[i], terminated[i], i,
                  self.seed))
         try:
             with ProcessPoolExecutor() as executor:
@@ -212,7 +212,8 @@ class DQN:
                     acts.append(act)
                     dones.append(done)
 
-                self.val_envs = updated_envs
+                val_envs = updated_envs
+                self.train_envs[:self.val_envs_n] = val_envs
 
         except KeyboardInterrupt:
             print("Caught KeyboardInterrupt, shutting down workers...")
@@ -231,7 +232,7 @@ class DQN:
 
         # reset environments
         without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
-        #random.shuffle(without_replacement)
+        random.shuffle(without_replacement)
         for i, _num in enumerate(without_replacement):
             ob, _ = self.train_envs[i].reset(options={'idx_year': _num})
             obs.append(ob)

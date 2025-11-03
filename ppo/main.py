@@ -1,8 +1,8 @@
 import types
 
-from .ppo import PPO
-from .eval_policy import eval_policy
-from .network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
+from ppo import PPO
+from eval_policy import eval_policy
+from network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -45,8 +45,8 @@ def objective(trial, args, envs):
         'number_of_training_years': 16,
         'total_years': 20,
         'gamma': 0.99,
-        'n_updates_per_iteration': 5,
-        'batch_size': 8,
+        'n_updates_per_iteration': 10,
+        'batch_size': 4,
         'lr': 1.0e-04,
         'clip': 0.23,
         'lamda': 0.98,
@@ -99,15 +99,15 @@ def optimize(args):
         print(f"    {key}: {value}")
 
 
-def train(train_envs, val_envs, hyperparameters, actor_model, critic_model):
+def train(train_envs, hyperparameters, actor_model, critic_model):
     print(f"Training", flush=True)
     action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
     if action_space_type == 'Discrete':
         model = PPO(policy_class=ActorFeedForwardDiscreteNN, critic_class=CriticFeedForwardNN,
-                    train_envs=train_envs, val_envs=val_envs, **hyperparameters)
+                    train_envs=train_envs, **hyperparameters)
     else:
         model = PPO(policy_class=ActorFeedForwardContNN, critic_class=CriticFeedForwardNN,
-                    train_envs=train_envs, val_envs=val_envs, **hyperparameters)
+                    train_envs=train_envs, **hyperparameters)
 
     if actor_model != '' and critic_model != '':
         print(f'Loading in {actor_model} and {critic_model}...', flush=True)
@@ -146,18 +146,18 @@ def test(train_envs, val_envs, actor_model):
 
 def main(args):
     hyperparameters = {
-        'train_time_steps': 3_00_000,
+        'train_time_steps': 1_000_000,
         'train_envs_per_batch': 16,
         'val_envs_n': 5,
         'max_time_steps_per_episode': 30,
         'number_of_training_years': 16,
         'total_years': 21,
-        'gamma': 1.0,
-        'n_updates_per_iteration': 5,
+        'gamma': 0.99,
+        'n_updates_per_iteration': 15,
         'batch_size': 8,
         'lr': 1.0e-04,
         'clip': 0.2,
-        'lamda': 0.95,
+        'lamda': 0.98,
         'ent_coef': 0.05,
         'seed': args.seed,
         'use_richards': args.use_richards,
@@ -185,13 +185,9 @@ def main(args):
     for i in range(hyperparameters['train_envs_per_batch']):
         train_envs.append(AquaCropEnv(config))
 
-    val_envs = []
-    for i in range(hyperparameters['val_envs_n']):
-        val_envs.append(AquaCropEnv(config))
-
     # Train or test, depending on the mode specified
     if args.mode == 'train':
-        train(train_envs=train_envs, val_envs=val_envs, hyperparameters=hyperparameters,
+        train(train_envs=train_envs, hyperparameters=hyperparameters,
               actor_model=args.actor_model, critic_model=args.critic_model)
     else:
         pass
@@ -203,7 +199,7 @@ if __name__ == '__main__':
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--actor_model", type=str, required=False, default='')
     parser.add_argument("--critic_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=60)
+    parser.add_argument("--seed", type=int, required=False, default=61)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)

@@ -1,7 +1,7 @@
 import types
 
-from .dqn import DQN
-from .network import QNetwork
+from dqn import DQN
+from network import QNetwork
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -22,9 +22,9 @@ def str_to_bool(value: str) -> bool:
         raise argparse.ArgumentTypeError(f"'{value}' is not a valid boolean value. Use 'true' or 'false'.")
 
 
-def train(train_envs, val_envs, hyperparameters, qnet_model):
+def train(train_envs, hyperparameters, qnet_model):
     print(f"Training", flush=True)
-    model = DQN(qnetwork=QNetwork, train_envs=train_envs, val_envs=val_envs, **hyperparameters)
+    model = DQN(qnetwork=QNetwork, train_envs=train_envs, **hyperparameters)
 
     if qnet_model != '':
         print(f'Loading in {qnet_model}', flush=True)
@@ -33,7 +33,7 @@ def train(train_envs, val_envs, hyperparameters, qnet_model):
     else:
         print(f'Training from scratch.', flush=True)
 
-    model.learn(total_time_steps=3_00_000)
+    model.learn(total_time_steps=1_000_000)
 
 
 def main(args):
@@ -41,16 +41,16 @@ def main(args):
         'train_envs_per_batch': 16,
         'val_envs_n': 5,
         'start_time_steps': 5000,
-        'target_network_frequency': 1024,
+        'target_network_frequency': 16,
         'number_of_training_years': 16,
         'total_years': 21,
         'gamma': 1.0,
         'train_frequency': 16,
         'batch_size': 128,
-        'lr': 1.0e-03,
+        'lr': 2.5e-04,
         'exploration_fraction': 0.5,
-        'end_epsilon': 0.05,
-        'tau': 1.0,
+        'end_epsilon': 0.02,
+        'tau': 0.01,
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel
@@ -78,13 +78,9 @@ def main(args):
     for i in range(hyperparameters['train_envs_per_batch']):
         train_envs.append(AquaCropEnv(config))
 
-    val_envs = []
-    for i in range(hyperparameters['val_envs_n']):
-        val_envs.append(AquaCropEnv(config))
-
     # Train or test, depending on the mode specified
     if args.mode == 'train':
-        train(train_envs=train_envs, val_envs=val_envs, hyperparameters=hyperparameters,
+        train(train_envs=train_envs, hyperparameters=hyperparameters,
               qnet_model=args.qnet_model)
     else:
         pass
@@ -95,7 +91,7 @@ if __name__ == '__main__':
     # mode, actor_model, critic_model, seed
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--qnet_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=69)
+    parser.add_argument("--seed", type=int, required=False, default=71)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--action_set", type=str, required=False, default='binary')

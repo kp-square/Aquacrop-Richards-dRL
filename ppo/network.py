@@ -1,6 +1,6 @@
 import torch
 from torch import nn
-from torch.nn.functional import tanh
+from torch.nn.functional import silu
 import numpy as np
 
 
@@ -13,9 +13,9 @@ class CriticFeedForwardNN(nn.Module):
         self.layer3 = nn.Linear(84, out_dim)
 
         # Initialize hidden layers with Xavier
-        nn.init.xavier_uniform_(self.layer1.weight, gain=nn.init.calculate_gain('tanh'))
+        nn.init.xavier_uniform_(self.layer1.weight, gain=nn.init.calculate_gain('relu'))
         nn.init.constant_(self.layer1.bias, 0)
-        nn.init.xavier_uniform_(self.layer2.weight, gain=nn.init.calculate_gain('tanh'))
+        nn.init.xavier_uniform_(self.layer2.weight, gain=nn.init.calculate_gain('relu'))
         nn.init.constant_(self.layer2.bias, 0)
 
         # --- RL-SPECIFIC TWEAK ---
@@ -27,8 +27,8 @@ class CriticFeedForwardNN(nn.Module):
         if isinstance(obs, np.ndarray):
             obs = torch.Tensor(obs)
 
-        out = tanh(self.layer1(obs))
-        out = tanh(self.layer2(out))
+        out = silu(self.layer1(obs))
+        out = silu(self.layer2(out))
         out = self.layer3(out)
 
         return out
@@ -43,9 +43,9 @@ class ActorFeedForwardDiscreteNN(nn.Module):
         self.layer3 = nn.Linear(84, out_dim)
 
         # Initialize hidden layers with Xavier
-        nn.init.xavier_uniform_(self.layer1.weight, gain=nn.init.calculate_gain('tanh'))
+        nn.init.xavier_uniform_(self.layer1.weight, gain=nn.init.calculate_gain('relu'))
         nn.init.constant_(self.layer1.bias, 0)
-        nn.init.xavier_uniform_(self.layer2.weight, gain=nn.init.calculate_gain('tanh'))
+        nn.init.xavier_uniform_(self.layer2.weight, gain=nn.init.calculate_gain('relu'))
         nn.init.constant_(self.layer2.bias, 0)
 
         # --- RL-SPECIFIC TWEAK ---
@@ -57,8 +57,8 @@ class ActorFeedForwardDiscreteNN(nn.Module):
         if isinstance(obs, np.ndarray):
             obs = torch.Tensor(obs)
 
-        out = tanh(self.layer1(obs))
-        out = tanh(self.layer2(out))
+        out = silu(self.layer1(obs))
+        out = silu(self.layer2(out))
         out = self.layer3(out)
 
         return out
@@ -74,9 +74,9 @@ class ActorFeedForwardContNN(nn.Module):
         self.log_std = nn.Parameter(torch.zeros(out_dim))
 
         # Initialize hidden layers with Xavier
-        nn.init.xavier_uniform_(self.layer1.weight, gain=nn.init.calculate_gain('tanh'))
+        nn.init.xavier_uniform_(self.layer1.weight, gain=nn.init.calculate_gain('relu'))
         nn.init.constant_(self.layer1.bias, 0)
-        nn.init.xavier_uniform_(self.layer2.weight, gain=nn.init.calculate_gain('tanh'))
+        nn.init.xavier_uniform_(self.layer2.weight, gain=nn.init.calculate_gain('relu'))
         nn.init.constant_(self.layer2.bias, 0)
 
         # --- RL-SPECIFIC TWEAK ---
@@ -88,8 +88,8 @@ class ActorFeedForwardContNN(nn.Module):
         if isinstance(obs, np.ndarray):
             obs = torch.Tensor(obs)
 
-        out = tanh(self.layer1(obs))
-        out = tanh(self.layer2(out))
+        out = silu(self.layer1(obs))
+        out = silu(self.layer2(out))
         mean = self.layer3(out)
         # expand to match the batch size
         log_std = self.log_std.expand_as(mean)

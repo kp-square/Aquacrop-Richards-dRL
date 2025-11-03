@@ -6,9 +6,9 @@ class QNetwork(nn.Module):
         super().__init__()
         self.network = nn.Sequential(
             nn.Linear(np.array(obs_dim).prod(), 120),
-            nn.ReLU(),
+            nn.SiLU(),
             nn.Linear(120, 84),
-            nn.ReLU(),
+            nn.SiLU(),
             nn.Linear(84, act_dim),
         )
 

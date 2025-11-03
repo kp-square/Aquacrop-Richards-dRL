@@ -258,6 +258,7 @@ class AquaCropEnv(gym.Env):
         self.normalize_obs_obj = RunningMeanStd(shape=self.observation_space.shape)
         self.normalize_reward_obj = RunningMeanStd(shape=(1,))
         self.cumulative_reward = 0
+        self.episode_observations = []
 
 
 
@@ -274,6 +275,7 @@ class AquaCropEnv(gym.Env):
         """
         self.cumulative_reward = 0
         self.tsteps = 0
+        self.episode_observations = []
         self.wdf = self.gendf
         self.np_random, seed = seeding.np_random()
         if not self.eval:
@@ -462,9 +464,10 @@ class AquaCropEnv(gym.Env):
         # else:
         #     assert 1 == 2, 'no obs set'
         #
+        self.episode_observations.append(obs)
         if self.get_weather_obs:
             if self.normalize_obs:
-                self.normalize_obs_obj.update(obs)
+                self.normalize_obs_obj.update(np.array(self.episode_observations))
                 return (np.clip((obs - self.normalize_obs_obj.mean) / np.sqrt(self.normalize_obs_obj.var + 1e-9), -10.0,
                                10.0), next_weather_obs)
             else:
@@ -472,7 +475,7 @@ class AquaCropEnv(gym.Env):
 
 
         if self.normalize_obs:
-            self.normalize_obs_obj.update(obs)
+            self.normalize_obs_obj.update(np.array(self.episode_observations))
             return np.clip((obs - self.normalize_obs_obj.mean) / np.sqrt(self.normalize_obs_obj.var + 1e-9), -10.0, 10.0)
         else:
             return obs

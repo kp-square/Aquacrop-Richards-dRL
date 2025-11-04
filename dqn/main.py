@@ -33,7 +33,7 @@ def train(train_envs, hyperparameters, qnet_model):
     else:
         print(f'Training from scratch.', flush=True)
 
-    model.learn(total_time_steps=1_000_000)
+    model.learn(total_time_steps=300_000)
 
 
 def main(args):
@@ -41,16 +41,16 @@ def main(args):
         'train_envs_per_batch': 16,
         'val_envs_n': 5,
         'start_time_steps': 5000,
-        'target_network_frequency': 16,
+        'target_network_frequency': 1,
         'number_of_training_years': 16,
         'total_years': 21,
         'gamma': 1.0,
         'train_frequency': 16,
         'batch_size': 128,
-        'lr': 2.5e-04,
+        'lr': 1.0e-03,
         'exploration_fraction': 0.5,
         'end_epsilon': 0.02,
-        'tau': 0.01,
+        'tau': 0.005,
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel

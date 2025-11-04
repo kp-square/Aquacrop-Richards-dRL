@@ -146,7 +146,7 @@ def test(train_envs, val_envs, actor_model):
 
 def main(args):
     hyperparameters = {
-        'train_time_steps': 1_000_000,
+        'train_time_steps': 300_000,
         'train_envs_per_batch': 16,
         'val_envs_n': 5,
         'max_time_steps_per_episode': 30,

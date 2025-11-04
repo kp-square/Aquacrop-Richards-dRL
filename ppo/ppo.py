@@ -184,7 +184,7 @@ class PPO:
             for i, _num in enumerate(without_replacement):
                 params.append(
                     (self.train_envs[i], self.actor, self.critic, _num, self.max_time_steps_per_episode,
-                     self.seed, self.deterministic))
+                     self.counter, self.deterministic))
             try:
                 with ProcessPoolExecutor(mp_context=ctx) as executor:
                     # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
@@ -209,7 +209,7 @@ class PPO:
 
                 _, ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals \
                     = run_episode_and_get_results(self.train_envs[i], self.actor, self.critic, _num,
-                                                  self.max_time_steps_per_episode, self.seed, self.deterministic)
+                                                  self.max_time_steps_per_episode, self.counter, self.deterministic)
 
                 batch_obs.extend(ep_obs)
                 batch_acts.extend(ep_acts)

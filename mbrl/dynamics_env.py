@@ -30,11 +30,11 @@ def step_dynamic(orig_env, model, state, action, dap):
         depth = np.clip(action[0] * orig_env.max_irr, 0, orig_env.max_irr)
         irr_depth = depth
 
-    ref_day = datetime.datetime(year=orig_env.simcalyear, month=orig_env.month, day=orig_env.day)
-    date_today = ref_day + datetime.timedelta(days=dap)
-    future_day = date_today + datetime.timedelta(days=orig_env.days_to_irr)
+    ref_day = datetime.datetime(year=orig_env.simcalyear, month=orig_env.month, day=orig_env.day) # this is time_step_counter 0 and dap 1
+    date_after = ref_day + datetime.timedelta(days=dap)
+    future_day = date_after + datetime.timedelta(days=orig_env.days_to_irr)
 
-    weather_data = orig_env.model.weather_df[(orig_env.model.weather_df['Date'] >= date_today) & (orig_env.model.weather_df['Date'] <= future_day)]
+    weather_data = orig_env.model.weather_df[(orig_env.model.weather_df['Date'] >= date_after) & (orig_env.model.weather_df['Date'] <= future_day)]
     weather_obs = weather_data.values[:, 2:4]
     weather_obs = np.array(weather_obs, dtype=np.float32)
 

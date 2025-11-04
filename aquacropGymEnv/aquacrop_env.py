@@ -193,6 +193,7 @@ class AquaCropEnv(gym.Env):
         self.get_weather_obs = config["get_weather_obs"]
         self.use_intermediate_reward = config["use_intermediate_reward"]
         self.np_random = None
+        self.logging = False
 
         # randomly drawn weather year
 
@@ -259,8 +260,7 @@ class AquaCropEnv(gym.Env):
         self.normalize_reward_obj = RunningMeanStd(shape=(1,))
         self.cumulative_reward = 0
         self.episode_observations = []
-
-
+        self.seed = 0
 
 
     def states(self):
@@ -277,6 +277,7 @@ class AquaCropEnv(gym.Env):
         self.tsteps = 0
         self.episode_observations = []
         self.wdf = self.gendf
+        self.seed = seed
         self.np_random, seed = seeding.np_random()
         if not self.eval:
             if options is not None:
@@ -398,9 +399,10 @@ class AquaCropEnv(gym.Env):
             forecast2 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
 
         # state
-        # calculate daily precipitation and ETo for next days_to_irr days excluding first day
+        # calculate daily precipitation and ETo for next days_to_irr days excluding current day
+        # Note that time_step_counter gets updated after the model runs for current day, so we can use as it is for next day
         #if self.get_weather_obs:
-        start = (self.model._clock_struct.time_step_counter + 1) * (24 if self.use_richards else 1)
+        start = (self.model._clock_struct.time_step_counter) * (24 if self.use_richards else 1)
         end = start + self.days_to_irr * (24 if self.use_richards else 1)
         next_weather_obs = self.model.weather_df.values[start:end, 2:4]  # get precipitation and ET0
 
@@ -464,6 +466,13 @@ class AquaCropEnv(gym.Env):
         # else:
         #     assert 1 == 2, 'no obs set'
         #
+
+
+        # Log the observations and environment for debugging and correctness
+        if self.logging:
+            with open(f'ppo_running_log_{self.simcalyear}_{self.seed}.txt', 'a') as f:
+                f.write( f'DaP: {InitCond.dap}, Dep: {dep:.2f}, Canopy: {InitCond.canopy_cover:.2f}, Z_root: {InitCond.z_root:.2f}, Biomass: {InitCond.biomass:.2f}, Yield: {InitCond.DryYield:.2f}\n')
+
         self.episode_observations.append(obs)
         if self.get_weather_obs:
             if self.normalize_obs:
@@ -525,8 +534,9 @@ class AquaCropEnv(gym.Env):
 
         start_day = self.model._init_cond.dap
 
-        for i in range(self.days_to_irr):
 
+
+        for i in range(self.days_to_irr):
             # apply depth next day, and no more events till next decision
             if self.action_set in ['depth_discreet', 'binary', 'depth']:
                 self.irr_sched.append(self.model._param_struct.IrrMngt.depth)
@@ -558,6 +568,11 @@ class AquaCropEnv(gym.Env):
 
                 self.model.run_model(initialize_model=False)
 
+            if self.logging:
+                with open(f'ppo_running_log_{self.simcalyear}_{self.seed}.txt', 'a') as f:
+                    weather_step = self.model.weather_df.iloc[self.model._clock_struct.time_step_counter - 1]
+                    f.write(f'Dap: {self.model._init_cond.dap}, Irrigation today: {action_depth}, Precip today: {weather_step[2]}, ET0 today: {weather_step[3]}\n')
+
             step_reward -= action_depth * self.IRRIGATION_COST
             action_depth = 0.0
             # termination conditions
@@ -569,6 +584,7 @@ class AquaCropEnv(gym.Env):
             if (now_day > 0) and (now_day < start_day):
                 # end of season
                 break
+
 
         self.cumulative_reward += step_reward
 

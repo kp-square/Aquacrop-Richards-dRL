@@ -38,15 +38,26 @@ def get_action(actor, obs, deterministic=False, action_space_type='Box'):
     return action.detach().numpy(), log_prob.detach(), entropy.detach()
 
 
-def validate_results(env, actor, num, seed):
+def base_policy_action(obs):
+    if obs[0] > 0.4 and obs[1] < 120 and sum([obs[8] + obs[10] + obs[12] + obs[14]]) < 10.0:
+        return 1
+    return 0
+
+
+def validate_results(env, actor, num, seed, use_base_policy=False):
+    if use_base_policy:
+        env.normalize_obs = False
     obs, _ = env.reset(options={'idx_year': num}, seed=num+seed)
     action_type = 'Box' if type(env.action_space) is gym.spaces.Box else 'Discrete'
     rewards = []
     done = False
     irr_results = {}
     while not done:
-        with torch.no_grad():
-            action, log_probs, _ = get_action(actor, obs, True, action_type)
+        if not use_base_policy:
+            with torch.no_grad():
+                action, log_probs, _ = get_action(actor, obs, True, action_type)
+        else:
+            action = base_policy_action(obs)
         obs, reward, terminated, truncated, _ = env.step(action)
         rewards.append(reward)
         date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(
@@ -292,6 +303,44 @@ class PPO:
 
         return critic_values, log_prob, entropy
 
+    def evaluate_on_base_policy(self, use_test_envs):
+        if use_test_envs:
+            without_replacement = [self.number_of_training_years + (i % self.val_years) for i in
+                                   (range(self.val_envs_n))]
+        else:
+            without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
+
+        rewards = []
+        params = []
+        all_irr_results = {}
+        if self.parallel:
+            for i, _num in enumerate(without_replacement):
+                params.append(
+                    (self.train_envs[i], self.actor, _num, self.seed + i, True))
+            try:
+                with ProcessPoolExecutor(mp_context=ctx) as executor:
+                    # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
+                    for simcalyear, reward, irr_results in executor.map(
+                            val_worker_unpacker, params):
+                        rewards.append(reward)
+                        all_irr_results[simcalyear] = irr_results
+            except KeyboardInterrupt:
+                print("Caught KeyboardInterrupt, shutting down workers...")
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
+        else:
+            for i, _num in enumerate(without_replacement):
+                simcalyear, reward, irr_results = validate_results(
+                    self.train_envs[i],
+                    self.actor, _num, self.seed + i, True)
+                rewards.append(reward)
+                all_irr_results[simcalyear] = irr_results
+
+        avg_reward = sum(rewards) / max(1, len(rewards))
+        max_reward = max(rewards)
+        return avg_reward, max_reward, all_irr_results
+
+
     def validate(self):
         without_replacement = [self.number_of_training_years + (i % self.val_years) for i in (range(self.val_envs_n))]
         random.seed(self.counter)
@@ -323,7 +372,7 @@ class PPO:
                 all_irr_results[simcalyear] = irr_results
         with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
             json.dump(all_irr_results, f, indent=2)
-        self.logger['validation_reward'] = sum(val_rewards)/min(1, len(val_rewards))
+        self.logger['validation_reward'] = sum(val_rewards)/max(1, len(val_rewards))
 
     def learn(self, total_time_steps):
 

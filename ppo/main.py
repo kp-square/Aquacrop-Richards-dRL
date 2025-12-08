@@ -11,6 +11,7 @@ import argparse
 import gymnasium as gym
 import optuna
 
+
 def str_to_bool(value: str) -> bool:
     """Converts a string representation of truth to True or False."""
     if isinstance(value, bool):  # If already a bool, return it
@@ -98,8 +99,7 @@ def optimize(args):
     for key, value in best_trial.params.items():
         print(f"    {key}: {value}")
 
-
-def train(train_envs, hyperparameters, actor_model, critic_model):
+def train(train_envs, hyperparameters, actor_model, critic_model, eval_on_base_policy):
     print(f"Training", flush=True)
     action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
     if action_space_type == 'Discrete':
@@ -108,7 +108,7 @@ def train(train_envs, hyperparameters, actor_model, critic_model):
     else:
         model = PPO(policy_class=ActorFeedForwardContNN, critic_class=CriticFeedForwardNN,
                     train_envs=train_envs, **hyperparameters)
-
+    model.use_base_policy = eval_on_base_policy
     if actor_model != '' and critic_model != '':
         print(f'Loading in {actor_model} and {critic_model}...', flush=True)
         model.actor.load_state_dict(torch.load(actor_model))
@@ -122,8 +122,13 @@ def train(train_envs, hyperparameters, actor_model, critic_model):
     else:
         print(f'Training from scratch.', flush=True)
     train_time_steps = hyperparameters['train_time_steps']
-    mean_reward = model.learn(total_time_steps=train_time_steps)
+    if eval_on_base_policy:
+        mean_reward, max_reward, irr_results = model.evaluate_on_base_policy(use_test_envs=False)
+        print(f'Mean reward: {mean_reward:.2f}\nMax reward: {max_reward:.2f}')
+    else:
+        mean_reward = model.learn(total_time_steps=train_time_steps)
     return mean_reward
+
 
 def test(train_envs, val_envs, actor_model):
     print(f'Testing {actor_model}', flush=True)
@@ -187,8 +192,8 @@ def main(args):
 
     # Train or test, depending on the mode specified
     if args.mode == 'train':
-        train(train_envs=train_envs, hyperparameters=hyperparameters,
-              actor_model=args.actor_model, critic_model=args.critic_model)
+        _ = train(train_envs=train_envs, hyperparameters=hyperparameters,
+              actor_model=args.actor_model, critic_model=args.critic_model, eval_on_base_policy=args.use_base_policy)
     else:
         pass
 
@@ -206,6 +211,7 @@ if __name__ == '__main__':
     parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
     parser.add_argument("--n-trials", type=int, required=False, default=200)
+    parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

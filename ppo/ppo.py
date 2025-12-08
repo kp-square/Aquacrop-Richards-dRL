@@ -1,3 +1,5 @@
+import pickle
+
 import gymnasium as gym
 import time
 import numpy as np
@@ -9,6 +11,7 @@ from concurrent.futures import ProcessPoolExecutor
 from torch.optim.lr_scheduler import LinearLR
 from multiprocessing import get_context
 from datetime import datetime, timedelta
+from running_mean_std import RunningMeanStd
 import json
 ctx = get_context('spawn')
 
@@ -101,7 +104,7 @@ def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_epis
 
     actor.train()
     ep_length = ep_t + 1
-    return env, ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals
+    return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals, env.local_sum, env.local_sumsq, env.local_count
 
 
 def worker_unpacker(params):
@@ -167,6 +170,10 @@ class PPO:
         self.covariance_matrix = torch.diag(self.cov_var)
         self.counter = 0
 
+        self.global_sum = np.zeros(self.obs_dim, dtype=np.float64)
+        self.global_sumsq = np.zeros(self.obs_dim, dtype=np.float64)
+        self.global_count = 0
+
         self.logger = {
             'delta_t': time.time_ns(),
             'time_steps_so_far': 0,
@@ -199,7 +206,7 @@ class PPO:
             try:
                 with ProcessPoolExecutor(mp_context=ctx) as executor:
                     # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
-                    for updated_env, ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals in executor.map(worker_unpacker, params):
+                    for ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals, loc_sum, loc_sumsq, loc_count in executor.map(worker_unpacker, params):
                         batch_obs.extend(ep_obs)
                         batch_acts.extend(ep_acts)
                         batch_rewards.append(ep_rewards)
@@ -207,7 +214,9 @@ class PPO:
                         batch_log_probs.extend(ep_log_probs)
                         batch_done.append(ep_dones)
                         batch_vals.append(ep_vals)
-                        updated_envs.append(updated_env)
+                        self.global_sum += loc_sum
+                        self.global_sumsq += loc_sumsq
+                        self.global_count += loc_count
 
                 self.train_envs = updated_envs
             except KeyboardInterrupt:
@@ -218,7 +227,7 @@ class PPO:
         else:
             for i, _num in enumerate(without_replacement):
 
-                _, ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals \
+                ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals, loc_sum, loc_sumsq, loc_count \
                     = run_episode_and_get_results(self.train_envs[i], self.actor, self.critic, _num,
                                                   self.max_time_steps_per_episode, self.counter, self.deterministic)
 
@@ -229,6 +238,9 @@ class PPO:
                 batch_log_probs.extend(ep_log_probs)
                 batch_done.append(ep_dones)
                 batch_vals.append(ep_vals)
+                self.global_sum += loc_sum
+                self.global_sumsq += loc_sumsq
+                self.global_count += loc_count
 
         batch_obs = torch.from_numpy(np.array(batch_obs, dtype=np.float32))
         batch_acts = torch.from_numpy(np.array(batch_acts, dtype=np.float32))
@@ -236,8 +248,28 @@ class PPO:
         batch_rewards_to_go = self.compute_rewards_to_go(batch_rewards)
         self.logger['batch_rewards'] = batch_rewards
         self.logger['batch_lengths'] = batch_lengths
+        self.update_env_stats()
         return (batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go,
                 batch_lengths, batch_vals, batch_done)
+
+
+    def update_env_stats(self):
+        current_mean = self.global_sum/max(1, self.global_count)
+        current_var = (self.global_sumsq / self.global_count) - np.square(current_mean)
+        current_var = np.maximum(0.0, current_var)
+        for i in range(len(self.train_envs)):
+            self.train_envs[i].mean = current_mean
+            self.train_envs[i].var = current_var
+
+    def save_env_stats(self):
+        # mean and variance are numpy arrays
+        current_mean = self.global_sum / max(1, self.global_count)
+        current_var = (self.global_sumsq / self.global_count) - np.square(current_mean)
+        current_var = np.maximum(0.0, current_var)
+        prior_name = f'{self.seed}_' + ('richards_ppo' if self.use_richards else 'ppo') + '_stats.pkl'
+        with open(prior_name, 'wb') as f:
+            pickle.dump({'mean': current_mean, 'var': current_var}, f)
+
 
     def calculate_gae(self, rewards, values, dones):
         batch_advantages = []
@@ -264,6 +296,7 @@ class PPO:
 
         return torch.tensor(batch_advantages, dtype=torch.float), torch.tensor(targets, dtype=torch.float)
 
+
     def compute_rewards_to_go(self, batch_rewards):
         batch_rewards_to_go = []
 
@@ -276,6 +309,7 @@ class PPO:
         batch_rewards_to_go = torch.from_numpy(np.array(batch_rewards_to_go, dtype=np.float32))
         return batch_rewards_to_go
 
+
     def get_action(self, obs):
         mean = self.actor(obs)
         dist = MultivariateNormal(mean, self.covariance_matrix)
@@ -285,6 +319,7 @@ class PPO:
         if self.deterministic:
             return mean.detach().numpy(), 1.0
         return action.detach().numpy(), log_prob.detach()
+
 
     def evaluate(self, batch_obs, batch_acts):
         critic_values = self.critic(batch_obs).squeeze()
@@ -302,6 +337,7 @@ class PPO:
             entropy = dist.entropy()
 
         return critic_values, log_prob, entropy
+
 
     def evaluate_on_base_policy(self, use_test_envs):
         if use_test_envs:
@@ -341,13 +377,15 @@ class PPO:
         return avg_reward, max_reward, all_irr_results
 
 
-    def validate(self):
+    def validate(self, log_results=False, allyears = False):
         without_replacement = [self.number_of_training_years + (i % self.val_years) for i in (range(self.val_envs_n))]
+        if allyears:
+            without_replacement = [i for i in range(self.number_of_training_years + self.val_years)]
         random.seed(self.counter)
         # random.shuffle(without_replacement)
         val_rewards = []
         params = []
-        all_irr_results = {}
+        test_results = {}
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
@@ -358,7 +396,9 @@ class PPO:
                     for simcalyear, reward, irr_results in executor.map(
                             val_worker_unpacker, params):
                         val_rewards.append(reward)
-                        all_irr_results[simcalyear] = irr_results
+                        test_results[simcalyear] = {}
+                        test_results[simcalyear]['irr'] = irr_results
+                        test_results[simcalyear]['reward'] = reward
             except KeyboardInterrupt:
                 print("Caught KeyboardInterrupt, shutting down workers...")
                 executor.shutdown(wait=False, cancel_futures=True)
@@ -369,10 +409,14 @@ class PPO:
                     self.train_envs[i],
                     self.actor, _num, self.seed + i)
                 val_rewards.append(reward)
-                all_irr_results[simcalyear] = irr_results
-        with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
-            json.dump(all_irr_results, f, indent=2)
+                test_results[simcalyear] = {}
+                test_results[simcalyear]['irr'] = irr_results
+                test_results[simcalyear]['reward'] = reward
+        if log_results:
+            with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
+                json.dump(test_results, f, indent=2)
         self.logger['validation_reward'] = sum(val_rewards)/max(1, len(val_rewards))
+
 
     def learn(self, total_time_steps):
 
@@ -468,8 +512,10 @@ class PPO:
 
             actor_sch.step()
             critic_sch.step()
+            self.validate(log_results=False)
 
             if iterations_so_far % self.save_freq == 0:
+                self.save_env_stats()
                 if self.use_richards:
                     torch.save(self.actor.state_dict(), f'./{self.seed}_richards_ppo_actor.pth')
                     torch.save(self.critic.state_dict(), f'./{self.seed}_richards_ppo_critic.pth')
@@ -485,7 +531,7 @@ class PPO:
                 self.logger['actor_losses'] = []
                 self.logger['critic_losses'] = []
 
-        self.validate()
+        self.validate(log_results=True)
         return np.mean(all_rewards)
 
 
@@ -517,6 +563,7 @@ class PPO:
             torch.backends.cudnn.deterministic = True
             torch.backends.cudnn.benchmark = False
             print(f"Successfully set seed to {self.seed}")
+
 
     def _log_summary(self):
         delta_t = self.logger['delta_t']

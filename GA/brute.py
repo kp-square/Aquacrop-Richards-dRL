@@ -41,7 +41,7 @@ _config = dict(
     max_irr_season=1500,
     irr_cap_half_DAP=-999,
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
-    crop_price=1270,
+    crop_price=628,
     irrigation_cost=1.0,
     fixed_cost=1050,
     best=np.ones(1000) * -1000,
@@ -63,13 +63,18 @@ _config = dict(
 
 # --- HELPER FUNCTIONS ---
 def get_crop_params(crop_type):
-    cotton_params = {'CGC_CD': 0.10, 'CDC_CD': 0.029, 'CCx': 0.98, 'Kcb': 1.15, 'HI0': 0.33, 'WP': 12.9,
-                     'EmergenceCD': 3, 'SenescenceCD': 100, 'MaturityCD': 160, 'FloweringCD': 42, 'Tbase': 15.6,
-                     "HIstartCD": 64, 'YldFormCD': 95, 'Zmax': 1.8, 'SwitchGDD': 1, 'h1': -0.1, 'h2': -0.25,
-                     'h3_low': -8.0, 'h3_high': -2.0, 'h4': -150.0}
+
+    cotton_params = {'CGC_CD': 0.12, 'CDC_CD': 0.10, 'CCx': 0.92, 'Kcb': 1.2, 'HI0': 0.30, 'WP': 16.5,
+                     'EmergenceCD': 5, 'MaxRootingCD': 80, 'SenescenceCD': 80, 'MaturityCD': 164, 'FloweringCD': 35,
+                     'Tbase': 15.6, 'HIstartCD': 50, 'YldFormCD': 85, 'Zmax': 1.5, 'Zmin': 0.3, 'SwitchGDD': 1,
+                     'h1': -0.1, 'h2': -0.2, 'h50': -8.0, 'h4': -150.0, 'vrugt_z_star_coeff': 0.2,
+                     'vrugt_non_linearity': 1.0, 'p_up1': 0.4, 'fshape_w1': 3.5, 'stress_adjust_param': 0.8,
+                     'PlantPop': 80000, 'p_up2': 0.7, 'p_up3': 0.7, 'p_up4': 0.8}
+
     corn_params = {'CCx': 0.94, 'Zmax': 1.6, 'CGC_CD': 0.137, 'Kcb': 1.05, 'HI0': 0.58, 'WP': 33.7,
                    'EmergenceCD': 7, 'MaxRootingCD': 79, 'SenescenceCD': 105, 'Tbase': 10, 'MaturityCD': 122,
                    'FloweringCD': 15, "HIstartCD": 80, 'YldFormCD': 35, 'SwitchGDD': 1}
+
     params = {'cotton': cotton_params, 'corn': corn_params}
     return params[crop_type.lower()]
 
@@ -173,7 +178,7 @@ def worker_function(schedule_bits, soil_copy, crop_copy, config, potential_dates
         dry_yield = 0.0
 
     total_irr_cost = irrigation_count * config['max_irr'] * config['irrigation_cost']
-    revenue = dry_yield * 0.35 * config['crop_price']
+    revenue = dry_yield * config['crop_price']
     profit = revenue - (config['fixed_cost'] + total_irr_cost)
 
     return (profit, dry_yield, schedule_bits)

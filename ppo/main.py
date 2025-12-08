@@ -1,4 +1,5 @@
 import types
+import pickle
 
 from ppo import PPO
 from eval_policy import eval_policy
@@ -130,28 +131,35 @@ def train(train_envs, hyperparameters, actor_model, critic_model, eval_on_base_p
     return mean_reward
 
 
-def test(train_envs, val_envs, actor_model):
+def test(train_envs, hyperparameters, actor_model):
+    print(f"Testing", flush=True)
+    action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
+    if action_space_type == 'Discrete':
+        model = PPO(policy_class=ActorFeedForwardDiscreteNN, critic_class=CriticFeedForwardNN,
+                    train_envs=train_envs, **hyperparameters)
+    else:
+        model = PPO(policy_class=ActorFeedForwardContNN, critic_class=CriticFeedForwardNN,
+                    train_envs=train_envs, **hyperparameters)
     print(f'Testing {actor_model}', flush=True)
 
     if actor_model == '':
         print("No model file specified. Exiting...", flush=True)
         sys.exit(0)
 
-    env = train_envs[0]
-
-    obs_dim = env.observation_space.shape[0]
-    act_dim = env.action_space.shape[0]
-
-    policy = ActorFeedForwardContNN(obs_dim, act_dim)
-
-    policy.load_state_dict(torch.load(actor_model))
-
-    eval_policy(policy=policy, env=env)
+    model.actor.load_state_dict(torch.load(actor_model))
+    prior_name = f'{model.seed}_' + ('richards_ppo' if model.use_richards else 'ppo') + '_stats.pkl'
+    with open(prior_name, 'rb') as f:
+        obj = pickle.load(f)
+        mean, var = obj['mean'], obj['var']
+    for i in range(len(model.train_envs)):
+        model.train_envs[i].mean = mean
+        model.train_envs[i].var = var
+    model.validate(log_results=True)
 
 
 def main(args):
     hyperparameters = {
-        'train_time_steps': 300_000,
+        'train_time_steps': 10_000,
         'train_envs_per_batch': 16,
         'val_envs_n': 5,
         'max_time_steps_per_episode': 30,
@@ -195,7 +203,7 @@ def main(args):
         _ = train(train_envs=train_envs, hyperparameters=hyperparameters,
               actor_model=args.actor_model, critic_model=args.critic_model, eval_on_base_policy=args.use_base_policy)
     else:
-        pass
+        test(train_envs=train_envs, hyperparameters=hyperparameters, actor_model=args.actor_model)
 
 
 if __name__ == '__main__':
@@ -211,7 +219,7 @@ if __name__ == '__main__':
     parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
     parser.add_argument("--n-trials", type=int, required=False, default=200)
-    parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=True)
+    parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

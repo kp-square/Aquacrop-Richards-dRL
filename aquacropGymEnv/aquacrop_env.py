@@ -35,7 +35,7 @@ south_carolina_cotton_config = dict(
     irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
-    crop_price=1270,  # $/ton - Example cotton price (adjust to current market price)
+    crop_price=628,  # $/ton - Example cotton price (adjust to current market price)
     irrigation_cost=1.0,  # $/ha-mm - Example cost (adjust to local SC costs)
     fixed_cost=1050,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
@@ -49,7 +49,12 @@ south_carolina_cotton_config = dict(
     simcalyear=2018,
     simstartyear=2003,
     use_richards=True,
-    soil_texture={'soil_types':['SandyLoam'], 'depths':[3.0], 'sand':[75], 'silt':[10], 'clay':[15]},
+    soil_texture={'soil_types': ['LoamySand', 'Sand', 'Sand', 'Sand', 'SandyLoam', 'LoamySand' ],
+                  'depths': [0.15, 0.3, 0.46, 0.61, 0.76, 0.91],
+                  'sand': [85.2, 88.8, 88.8, 83.2, 79.2, 82.8],
+                  'silt': [8.4, 8.8, 6.4, 10.4, 8.4, 6.8],
+                  'clay': [6.4, 2.4, 4.8, 6.4, 12.4, 10.4]},
+
     get_weather_obs=False,
     use_intermediate_reward=False
 )
@@ -57,10 +62,13 @@ south_carolina_cotton_config = dict(
 
 def get_crop_params(crop_type):
     # source: https://open.clemson.edu/cgi/viewcontent.cgi?article=2297&context=all_theses
-    cotton_params = {'CGC_CD': 0.10, 'CDC_CD': 0.029, 'CCx': 0.98, 'Kcb': 1.15, 'HI0': 0.33, 'WP': 12.9,
-                     'EmergenceCD': 3, 'SenescenceCD': 100, 'MaturityCD': 160, 'FloweringCD': 42, 'Tbase': 15.6,
-                     "HIstartCD": 64, 'YldFormCD': 95, 'Zmax': 1.8, 'SwitchGDD': 1, 'h1': -0.1, 'h2': -0.25,
-                     'h3_low': -8.0, 'h3_high': -2.0, 'h4': -150.0}
+    cotton_params = {'CGC_CD': 0.12, 'CDC_CD': 0.10, 'CCx': 0.92, 'Kcb': 1.2, 'HI0': 0.30, 'WP': 16.5,
+                     'EmergenceCD': 5, 'MaxRootingCD': 80, 'SenescenceCD': 80, 'MaturityCD': 164, 'FloweringCD': 35,
+                     'Tbase': 15.6, 'HIstartCD': 50, 'YldFormCD': 85, 'Zmax': 1.1, 'Zmin': 0.3, 'SwitchGDD': 1,
+                     'h1': -0.1, 'h2': -0.2, 'h50': -8.0, 'h4': -150.0, 'vrugt_z_star_coeff': 0.2, 'vrugt_non_linearity': 1.0,
+                     'p_up1': 0.4, 'fshape_w1': 3.5, 'stress_adjust_param': 0.8, 'PlantPop': 80000, 'p_up2': 0.7,
+                     'p_up3': 0.7, 'p_up4': 0.8}
+
     # I may need to test for corn later
     # source: https://extension.missouri.edu/media/wysiwyg/Extensiondata/CountyPages/Scott/Irrigation/Estimated-Water-Use-Corn-Georgia.pdf
     # source: https://www.sciencedirect.com/science/article/pii/S0378377418317128?casa_token=3li4XZy-0EIAAAAA:sz1Z1SeThgCzLiVUpZ6JqB0Le_b9ipfAZsexuLDjgHRmyLZi9jzQUP-HvFvriLw1TZioBxnjHA
@@ -227,10 +235,6 @@ class AquaCropEnv(gym.Env):
         self.tsteps = 0
         # observation normalization
 
-        self.mean = 0
-        self.std = 1
-
-
         # self.mean = np.array([15.9176, 7.1432, 0.0418, 80.324, 425.4326, 0.6254, 453.5077, 1074.5674, 3.7907, 5.435, 305.7597, 458.5363, 3.7782, 5.4082, 0.2229, 0.2596, 0.1485, 0.369])
         # self.std = np.array([8.7925, 1.6358, 0.1981, 46.6611, 320.2625, 0.3872, 384.7592, 320.2625, 4.5984, 1.1729, 218.8582, 262.2211, 10.4153, 1.6481, 0.4162, 0.4384, 0.3556, 0.4825])
         #
@@ -262,6 +266,13 @@ class AquaCropEnv(gym.Env):
         self.episode_observations = []
         self.seed = 0
 
+        self.local_sum = np.zeros(self.observation_space.shape)
+        self.local_sumsq = np.zeros(self.observation_space.shape)
+        self.local_count = 0.0
+
+        self.mean = np.zeros(self.observation_space.shape)
+        self.var = np.ones(self.observation_space.shape)
+
 
     def states(self):
         return dict(type='float', shape=(self.observation_space.shape[0],))
@@ -276,6 +287,10 @@ class AquaCropEnv(gym.Env):
         self.cumulative_reward = 0
         self.tsteps = 0
         self.episode_observations = []
+        self.local_sum = np.zeros(self.observation_space.shape)
+        self.local_sumsq = np.zeros(self.observation_space.shape)
+        self.local_count = 0.0
+
         self.wdf = self.gendf
         self.seed = seed
         self.np_random, seed = seeding.np_random()
@@ -467,7 +482,9 @@ class AquaCropEnv(gym.Env):
         #     assert 1 == 2, 'no obs set'
         #
 
-
+        self.local_sum += obs
+        self.local_sumsq += np.square(obs)
+        self.local_count += 1
         # Log the observations and environment for debugging and correctness
         if self.logging:
             with open(f'ppo_running_log_{self.simcalyear}_{self.seed}.txt', 'a') as f:
@@ -476,16 +493,15 @@ class AquaCropEnv(gym.Env):
         self.episode_observations.append(obs)
         if self.get_weather_obs:
             if self.normalize_obs:
-                self.normalize_obs_obj.update(np.array(self.episode_observations))
-                return (np.clip((obs - self.normalize_obs_obj.mean) / np.sqrt(self.normalize_obs_obj.var + 1e-9), -10.0,
+                #self.normalize_obs_obj.update(np.array(self.episode_observations))
+                return (np.clip((obs - self.mean) / np.sqrt(self.var + 1e-9), -10.0,
                                10.0), next_weather_obs)
             else:
                 return (obs, next_weather_obs)
 
-
         if self.normalize_obs:
-            self.normalize_obs_obj.update(np.array(self.episode_observations))
-            return np.clip((obs - self.normalize_obs_obj.mean) / np.sqrt(self.normalize_obs_obj.var + 1e-9), -10.0, 10.0)
+            #self.normalize_obs_obj.update(np.array(self.episode_observations))
+            return np.clip((obs - self.mean) / np.sqrt(self.var + 1e-9), -10.0, 10.0)
         else:
             return obs
 
@@ -597,7 +613,7 @@ class AquaCropEnv(gym.Env):
             self.tsteps += 1
 
             # calculate profit
-            reward = (self.CROP_PRICE * self.model._outputs.final_stats['Dry yield (tonne/ha)'].mean() * 0.35 - self.FIXED_COST)
+            reward = (self.CROP_PRICE * self.model._outputs.final_stats['Dry yield (tonne/ha)'].mean() - self.FIXED_COST)
             self.cumulative_reward += reward
 
             # keep track of best rewards in each season

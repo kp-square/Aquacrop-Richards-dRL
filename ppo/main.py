@@ -1,9 +1,9 @@
 import types
 import pickle
 
-from ppo import PPO
-from eval_policy import eval_policy
-from network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
+from .ppo import PPO
+from .eval_policy import eval_policy
+from .network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -159,7 +159,7 @@ def test(train_envs, hyperparameters, actor_model):
 
 def main(args):
     hyperparameters = {
-        'train_time_steps': 10_000,
+        'train_time_steps': 1_000_000,
         'train_envs_per_batch': 16,
         'val_envs_n': 5,
         'max_time_steps_per_episode': 30,

@@ -62,12 +62,10 @@ south_carolina_cotton_config = dict(
 
 def get_crop_params(crop_type):
     # source: https://open.clemson.edu/cgi/viewcontent.cgi?article=2297&context=all_theses
-    cotton_params = {'CGC_CD': 0.12, 'CDC_CD': 0.10, 'CCx': 0.92, 'Kcb': 1.2, 'HI0': 0.30, 'WP': 16.5,
-                     'EmergenceCD': 5, 'MaxRootingCD': 80, 'SenescenceCD': 80, 'MaturityCD': 164, 'FloweringCD': 35,
-                     'Tbase': 15.6, 'HIstartCD': 50, 'YldFormCD': 85, 'Zmax': 1.1, 'Zmin': 0.3, 'SwitchGDD': 1,
-                     'h1': -0.1, 'h2': -0.2, 'h50': -8.0, 'h4': -150.0, 'vrugt_z_star_coeff': 0.2, 'vrugt_non_linearity': 1.0,
-                     'p_up1': 0.4, 'fshape_w1': 3.5, 'stress_adjust_param': 0.8, 'PlantPop': 80000, 'p_up2': 0.7,
-                     'p_up3': 0.7, 'p_up4': 0.8}
+    cotton_params = {'CGC_CD': 0.12, 'CDC_CD': 0.063, 'CCx': 0.92, 'Kcb': 1.15, 'HI0': 0.34, 'WP': 15.5,
+                     'EmergenceCD': 4, 'MaxRootingCD': 80, 'SenescenceCD': 85, 'MaturityCD': 164, 'FloweringCD': 53,
+                     'Tbase': 15.6, 'HIstartCD': 55, 'YldFormCD': 85, 'Zmax': 1.8, 'Zmin': 0.3, 'SwitchGDD': 1, 'h1': -0.1,
+                     'h2': -0.2, 'h50':-8.0, 'h4': -150.0, 'vrugt_z_star_coeff': 0.2, 'vrugt_non_linearity': 1.0, 'p_up1': 0.4,                                                                       'fshape_w1':3.5, 'stress_adjust_param': 0.8, 'PlantPop':80000, 'p_up2': 0.7, 'p_up3': 0.7, 'p_up4': 0.8}
 
     # I may need to test for corn later
     # source: https://extension.missouri.edu/media/wysiwyg/Extensiondata/CountyPages/Scott/Irrigation/Estimated-Water-Use-Corn-Georgia.pdf
@@ -79,6 +77,9 @@ def get_crop_params(crop_type):
     params = {'cotton': cotton_params, 'corn': corn_params}
     return params[crop_type.lower()]
 
+def get_soil_params():
+    soil_params = {'horton_k_dash': 1.0, 'horton_gamma': 10, 'k_beta': 1.0}
+    return soil_params
 
 def define_soil(soil_types, dzz, sand, clay, silt):
     soil = SoilGeorgia(soil_type='custom', dz=dzz)
@@ -224,6 +225,10 @@ class AquaCropEnv(gym.Env):
 
         soil_types_d, dz, sand_d, clay_d, silt_d = discretize_soil_texture(self.soil_texture['soil_types'], self.soil_texture['depths'], self.soil_texture['sand'], self.soil_texture['silt'], self.soil_texture['clay'], self.use_richards)
         soil = define_soil(soil_types_d, dz, sand_d, clay_d, silt_d)
+        soil_params = get_soil_params()
+        soil.horton_k_dash = soil_params['horton_k_dash']
+        soil.horton_gamma = soil_params['horton_gamma']
+        soil.k_beta = soil_params['k_beta']
         self.soil = soil
         # soil = config['soil']
         # if isinstance(soil, str):
@@ -233,15 +238,6 @@ class AquaCropEnv(gym.Env):
         #     self.soil = soil
 
         self.tsteps = 0
-        # observation normalization
-
-        # self.mean = np.array([15.9176, 7.1432, 0.0418, 80.324, 425.4326, 0.6254, 453.5077, 1074.5674, 3.7907, 5.435, 305.7597, 458.5363, 3.7782, 5.4082, 0.2229, 0.2596, 0.1485, 0.369])
-        # self.std = np.array([8.7925, 1.6358, 0.1981, 46.6611, 320.2625, 0.3872, 384.7592, 320.2625, 4.5984, 1.1729, 218.8582, 262.2211, 10.4153, 1.6481, 0.4162, 0.4384, 0.3556, 0.4825])
-        #
-        # if not self.include_rain:
-        #     self.mean = np.array([15.7957, 7.2283, 0.5467, 78.0, 275.0, 0.6138, 437.2339, 1225.0, 0.0, 5.438, 0.0, 446.0766, 0.0, 5.3841, 0.231, 0.2679, 0.1533, 0.3478])
-        #     self.std = np.array([8.7308, 1.6121, 0.2642, 46.4327, 165.8312, 0.3816, 369.6546, 165.8312, 0.0, 1.1819, 0.0, 259.8382, 0.0, 1.6594, 0.4215, 0.4429, 0.3602, 0.4763])
-        # # observation and action sets
         self.action_depths = []
         if self.observation_set in ['default', ]:
             self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(8 + self.days_to_irr * 2, ), dtype=np.float32)

@@ -11,7 +11,7 @@ from concurrent.futures import ProcessPoolExecutor
 from torch.optim.lr_scheduler import LinearLR
 from multiprocessing import get_context
 from datetime import datetime, timedelta
-from running_mean_std import RunningMeanStd
+from .running_mean_std import RunningMeanStd
 import json
 ctx = get_context('spawn')
 
@@ -197,7 +197,6 @@ class PPO:
         random.seed(self.counter)
         random.shuffle(without_replacement)
         params = []
-        updated_envs = []
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append(
@@ -218,7 +217,6 @@ class PPO:
                         self.global_sumsq += loc_sumsq
                         self.global_count += loc_count
 
-                self.train_envs = updated_envs
             except KeyboardInterrupt:
                 print("Caught KeyboardInterrupt, shutting down workers...")
                 executor.shutdown(wait=False, cancel_futures=True)

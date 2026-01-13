@@ -1,5 +1,3 @@
-import pickle
-
 import gymnasium as gym
 import time
 import numpy as np
@@ -11,10 +9,8 @@ from concurrent.futures import ProcessPoolExecutor
 from torch.optim.lr_scheduler import LinearLR
 from multiprocessing import get_context
 from datetime import datetime, timedelta
-from .running_mean_std import RunningMeanStd
 import json
 ctx = get_context('spawn')
-
 
 def get_action(actor, obs, deterministic=False, action_space_type='Box'):
     if action_space_type == 'Box':
@@ -99,12 +95,11 @@ def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_epis
         ep_log_probs.append(log_probs)
         ep_vals.append(val.item())
         if done:
-            ep_done = True
             break
 
     actor.train()
     ep_length = ep_t + 1
-    return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals, env.local_sum, env.local_sumsq, env.local_count
+    return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals
 
 
 def worker_unpacker(params):
@@ -132,7 +127,7 @@ class PPO:
         self.parallel = False
         self.use_richards = False
 
-        self.batch_size = 54 * 8
+        self.batch_size = 64
         self.deterministic = False
         self.lamda = 0.98
         self.ent_coef = 0.01
@@ -170,10 +165,6 @@ class PPO:
         self.covariance_matrix = torch.diag(self.cov_var)
         self.counter = 0
 
-        self.global_sum = np.zeros(self.obs_dim, dtype=np.float64)
-        self.global_sumsq = np.zeros(self.obs_dim, dtype=np.float64)
-        self.global_count = 0
-
         self.logger = {
             'delta_t': time.time_ns(),
             'time_steps_so_far': 0,
@@ -186,6 +177,18 @@ class PPO:
         }
 
     def rollout(self):
+        '''
+        Method to collect episode rollouts. Note that the episode are guaranteed to reach the terminal state.
+        Returns
+        -------
+        batch_obs : episode observations
+        batch_acts : episode actions
+        batch_log_probs: Log probability of actions
+        batch_rewards: episode rewards
+        batch_lengths: episode lengths
+        batch_vals: episode values (critic values of observations)
+        batch_done: Array of booleans to indicate if the state is terminal or not
+        '''
         batch_obs = []
         batch_acts = []
         batch_log_probs = []
@@ -205,7 +208,7 @@ class PPO:
             try:
                 with ProcessPoolExecutor(mp_context=ctx) as executor:
                     # pass self.envs is list of env, self.actor is torch model, without_replacement is list of num, self.covariance_matrix is matrix, self.max_timesteps_per_episode is an integer
-                    for ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals, loc_sum, loc_sumsq, loc_count in executor.map(worker_unpacker, params):
+                    for ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals in executor.map(worker_unpacker, params):
                         batch_obs.extend(ep_obs)
                         batch_acts.extend(ep_acts)
                         batch_rewards.append(ep_rewards)
@@ -213,9 +216,6 @@ class PPO:
                         batch_log_probs.extend(ep_log_probs)
                         batch_done.append(ep_dones)
                         batch_vals.append(ep_vals)
-                        self.global_sum += loc_sum
-                        self.global_sumsq += loc_sumsq
-                        self.global_count += loc_count
 
             except KeyboardInterrupt:
                 print("Caught KeyboardInterrupt, shutting down workers...")
@@ -225,7 +225,7 @@ class PPO:
         else:
             for i, _num in enumerate(without_replacement):
 
-                ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals, loc_sum, loc_sumsq, loc_count \
+                ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals \
                     = run_episode_and_get_results(self.train_envs[i], self.actor, self.critic, _num,
                                                   self.max_time_steps_per_episode, self.counter, self.deterministic)
 
@@ -236,38 +236,14 @@ class PPO:
                 batch_log_probs.extend(ep_log_probs)
                 batch_done.append(ep_dones)
                 batch_vals.append(ep_vals)
-                self.global_sum += loc_sum
-                self.global_sumsq += loc_sumsq
-                self.global_count += loc_count
 
         batch_obs = torch.from_numpy(np.array(batch_obs, dtype=np.float32))
         batch_acts = torch.from_numpy(np.array(batch_acts, dtype=np.float32))
         batch_log_probs = torch.from_numpy(np.array(batch_log_probs, dtype=np.float32))
-        batch_rewards_to_go = self.compute_rewards_to_go(batch_rewards)
         self.logger['batch_rewards'] = batch_rewards
         self.logger['batch_lengths'] = batch_lengths
-        self.update_env_stats()
-        return (batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go,
+        return (batch_obs, batch_acts, batch_log_probs, batch_rewards,
                 batch_lengths, batch_vals, batch_done)
-
-
-    def update_env_stats(self):
-        current_mean = self.global_sum/max(1, self.global_count)
-        current_var = (self.global_sumsq / self.global_count) - np.square(current_mean)
-        current_var = np.maximum(0.0, current_var)
-        for i in range(len(self.train_envs)):
-            self.train_envs[i].mean = current_mean
-            self.train_envs[i].var = current_var
-
-    def save_env_stats(self):
-        # mean and variance are numpy arrays
-        current_mean = self.global_sum / max(1, self.global_count)
-        current_var = (self.global_sumsq / self.global_count) - np.square(current_mean)
-        current_var = np.maximum(0.0, current_var)
-        prior_name = f'{self.seed}_' + ('richards_ppo' if self.use_richards else 'ppo') + '_stats.pkl'
-        with open(prior_name, 'wb') as f:
-            pickle.dump({'mean': current_mean, 'var': current_var}, f)
-
 
     def calculate_gae(self, rewards, values, dones):
         batch_advantages = []
@@ -285,27 +261,14 @@ class PPO:
                     delta = ep_reward[t] - ep_vals[t]
 
                 advantage = delta + self.gamma * self.lamda * (1 - ep_dones[t]) * last_adv
+                advantages.append(advantage)
+                target.append(advantage + ep_vals[t])
                 last_adv = advantage
-                advantages.insert(0, advantage)
-                target.insert(0, advantage + ep_vals[t])
 
-            targets.extend(target)
-            batch_advantages.extend(advantages)
+            targets.extend(target[::-1])
+            batch_advantages.extend(advantages[::-1])
 
         return torch.tensor(batch_advantages, dtype=torch.float), torch.tensor(targets, dtype=torch.float)
-
-
-    def compute_rewards_to_go(self, batch_rewards):
-        batch_rewards_to_go = []
-
-        for ep_rewards in reversed(batch_rewards):
-            discounted_reward = 0
-            for reward in reversed(ep_rewards):
-                discounted_reward = reward + discounted_reward * self.gamma
-                batch_rewards_to_go.insert(0, discounted_reward)
-
-        batch_rewards_to_go = torch.from_numpy(np.array(batch_rewards_to_go, dtype=np.float32))
-        return batch_rewards_to_go
 
 
     def get_action(self, obs):
@@ -417,7 +380,6 @@ class PPO:
 
 
     def learn(self, total_time_steps):
-
         print(f"Learning... Running {self.max_time_steps_per_episode} time steps per episode, ", end='')
         print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
         all_rewards = []
@@ -432,10 +394,8 @@ class PPO:
             # if len(self.val_envs) > 0 and self.counter % self.validate_step == 0:
             #     self.validate()
 
-            (batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_rewards_to_go, batch_length,
+            (batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_length,
              batch_vals, batch_dones) = self.rollout()
-
-            final_rewards = [x[-1] for x in batch_rewards]
 
             self.actor.train()
             self.critic.train()
@@ -452,37 +412,57 @@ class PPO:
             # normalize the advantages
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-10)
 
-            totals = len(batch_length)
-            assert (totals % self.batch_size == 0)
+            total_samples = advantages.size(0)
+            assert (total_samples > self.batch_size)
+            indices = np.arange(total_samples)
 
             for _ in range(self.n_updates_per_iteration):
-                start = 0
-                end = 0
-                iters = len(batch_length) // self.batch_size
                 actor_losses = []
                 critic_losses = []
                 approx_kls = []
-                for k in range(iters):
-                    sub_batch_size = sum(batch_length[k * self.batch_size: (k+1) * self.batch_size])
-                    end += sub_batch_size
-                    critic_values, curr_log_probs, entropy = self.evaluate(batch_obs[start:end], batch_acts[start:end])
 
-                    # compute r(theta) * A(t)
-                    log_ratios = curr_log_probs - batch_log_probs[start:end]
+                np.random.shuffle(indices)
+
+                # Calculate how many full batches we can make
+                n_full_batches = total_samples // self.batch_size
+
+                # Calculate the cutoff point
+                cutoff = n_full_batches * self.batch_size
+
+                # Discard the extra indices
+                valid_indices = indices[:cutoff]
+                epoch = 1
+                for start in range(0, cutoff, self.batch_size):
+                    end = start + self.batch_size
+                    batch_idx = valid_indices[start:end]
+
+                    mb_obs = batch_obs[batch_idx]
+                    mb_acts = batch_acts[batch_idx]
+                    mb_log_probs = batch_log_probs[batch_idx]
+                    mb_adv = advantages[batch_idx]
+                    mb_targets = targets[batch_idx]
+
+                    critic_values, curr_log_probs, entropy = self.evaluate(mb_obs, mb_acts)
+                    log_ratios = curr_log_probs - mb_log_probs
                     ratios = torch.exp(log_ratios)
-                    approx_kl = ((ratios - 1) - log_ratios).mean()
-                    approx_kls.append(approx_kl.detach().numpy())
-                    actor_loss_1 = ratios * advantages[start:end]
 
-                    # compute clipped value
-                    actor_loss_2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * advantages[start:end]
+                    # Log KL for early stopping check
+                    with torch.no_grad():
+                        # Calculate approx_kl
+                        approx_kl = ((ratios - 1) - log_ratios).mean()
+                        approx_kls.append(approx_kl.item())
 
+                    # --- ACTOR LOSS ---
+                    actor_loss_1 = ratios * mb_adv
+                    actor_loss_2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * mb_adv
                     L_clipped = -torch.min(actor_loss_1, actor_loss_2).mean()
-                    critic_loss = torch.nn.MSELoss()(critic_values, targets[start:end])
-
                     entropy_loss = entropy.mean()
                     actor_loss = L_clipped - self.ent_coef * entropy_loss
 
+                    # --- CRITIC LOSS ---
+                    critic_loss = torch.nn.MSELoss()(critic_values.squeeze(), mb_targets)
+
+                    # --- UPDATES ---
                     self.actor_optim.zero_grad()
                     actor_loss.backward()
                     torch.nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
@@ -492,12 +472,15 @@ class PPO:
                     critic_loss.backward()
                     torch.nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
                     self.critic_optim.step()
+                    epoch += 1
 
                     actor_losses.append(actor_loss.detach())
                     critic_losses.append(critic_loss.detach())
 
-                    start = end
-                if np.mean(approx_kls) > self.target_kl:
+                # 4. KL CHECK (At end of Epoch)
+                # Check mean KL of the entire epoch we just finished
+                if np.mean(approx_kls[-len(valid_indices) // self.batch_size:]) > self.target_kl:
+                    print(f"Early stopping at epoch {epoch} due to KL")
                     break
 
                 self.logger['actor_losses'].append(actor_losses)
@@ -513,7 +496,6 @@ class PPO:
             self.validate(log_results=False)
 
             if iterations_so_far % self.save_freq == 0:
-                self.save_env_stats()
                 if self.use_richards:
                     torch.save(self.actor.state_dict(), f'./{self.seed}_richards_ppo_actor.pth')
                     torch.save(self.critic.state_dict(), f'./{self.seed}_richards_ppo_critic.pth')

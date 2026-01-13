@@ -1,9 +1,5 @@
-import types
-import pickle
-
-from .ppo import PPO
-from .eval_policy import eval_policy
-from .network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
+from ppo import PPO
+from network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -147,13 +143,6 @@ def test(train_envs, hyperparameters, actor_model):
         sys.exit(0)
 
     model.actor.load_state_dict(torch.load(actor_model))
-    prior_name = f'{model.seed}_' + ('richards_ppo' if model.use_richards else 'ppo') + '_stats.pkl'
-    with open(prior_name, 'rb') as f:
-        obj = pickle.load(f)
-        mean, var = obj['mean'], obj['var']
-    for i in range(len(model.train_envs)):
-        model.train_envs[i].mean = mean
-        model.train_envs[i].var = var
     model.validate(log_results=True)
 
 
@@ -167,7 +156,7 @@ def main(args):
         'total_years': 21,
         'gamma': 0.99,
         'n_updates_per_iteration': 15,
-        'batch_size': 8,
+        'batch_size': 64,
         'lr': 1.0e-04,
         'clip': 0.2,
         'lamda': 0.98,
@@ -186,7 +175,7 @@ def main(args):
         weather_file_path = get_filepath('all_georgia_climate_daily.txt')
 
     weather_df = prepare_weather(weather_file_path, hourly=use_richards)
-
+    eval_year = args.year
     print("Setting up environment configuration...")
     config = south_carolina_cotton_config.copy()
     config['gendf'] = weather_df
@@ -195,7 +184,7 @@ def main(args):
 
     print("Creating AquaCrop environment...")
     train_envs = []
-    for i in range(hyperparameters['train_envs_per_batch']):
+    for i in range(hyperparameters['total_years']):
         train_envs.append(AquaCropEnv(config))
 
     # Train or test, depending on the mode specified
@@ -212,7 +201,7 @@ if __name__ == '__main__':
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--actor_model", type=str, required=False, default='')
     parser.add_argument("--critic_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=61)
+    parser.add_argument("--seed", type=int, required=False, default=62)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
@@ -220,6 +209,7 @@ if __name__ == '__main__':
     parser.add_argument("--action_set", type=str, required=False, default='binary')
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--year", type=int, required=False, default=0)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

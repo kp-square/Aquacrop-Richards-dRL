@@ -40,7 +40,7 @@ south_carolina_cotton_config = dict(
     fixed_cost=1050,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
-    normalize_obs=True,
+    normalize_obs=False,
     normalize_reward=False,
     action_set='binary',
     forecast_lead_time=7,  # number of days perfect forecast if using observation set x
@@ -144,6 +144,20 @@ def discretize_soil_texture(soil_types, depths, sand, silt, clay, use_richards):
 
     return soil_types_d, dz, sand_d, clay_d, silt_d
 
+def positional_code(dap, embedding_dim=6):
+    c = 10000  # The wavelength constant (from Transformer paper)
+
+    encoding = []
+    # Create pairs of Sin/Cos at different frequencies
+    for i in range(0, embedding_dim, 2):
+        # The frequency gets lower as i increases
+        div_term = np.exp(i * -np.log(c) / embedding_dim)
+
+        encoding.append(np.sin(dap * div_term))
+        encoding.append(np.cos(dap * div_term))
+
+    return np.array(encoding, dtype=np.float32)
+
 class AquaCropEnv(gym.Env):
     """
     AquaCrop-OSPy crop environment in openai-gym style.
@@ -240,7 +254,7 @@ class AquaCropEnv(gym.Env):
         self.tsteps = 0
         self.action_depths = []
         if self.observation_set in ['default', ]:
-            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(8 + self.days_to_irr * 2, ), dtype=np.float32)
+            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(3 + 6 + 4 + self.days_to_irr * 2, ), dtype=np.float32)
 
         if self.action_set == 'smt4':
             self.action_space = spaces.Box(low=-1., high=1., shape=(4,), dtype=np.float32)
@@ -421,62 +435,32 @@ class AquaCropEnv(gym.Env):
             next_weather_obs_daily = next_weather_obs.reshape(-1, 24, 2).sum(axis=1)
         else:
             next_weather_obs_daily = next_weather_obs.copy()
-        forecasts = next_weather_obs_daily.flatten()
-
-
-        if self.observation_set in ['default']:
-            forecast = np.concatenate([forecast1, forecastsum, forecast_lag1]).flatten()
-
-        elif self.observation_set == 'forecast':
-            forecast = np.concatenate([forecast1, forecastsum, forecast_lag1, forecast2, ]).flatten()
 
         # put growth stage in one-hot format
-
-
         gs = np.clip(int(self.model._init_cond.growth_stage) - 1, 0, 4)
         gs_1h = np.zeros(4)
         gs_1h[gs] = 1
 
-
         # create observation array
+        # all values are normalized
 
         obs = np.array(
             [
                 dep, # root zone depletion
-                InitCond.dap, # days since planting
-                InitCond.irr_cum, # cumulative irrigation
-                InitCond.canopy_cover, # canopy cover
-                InitCond.z_root, # root length
-                InitCond.biomass, # plant biomass
-                self.chosen_max_irr_season - InitCond.irr_cum, # amount of water left for irrigation for the season
-                InitCond.DryYield  # Dry Yield
+                # Use positional encoding for this
+                InitCond.irr_cum/self.chosen_max_irr_season, # cumulative irrigation
+                InitCond.canopy_cover # canopy cover
             ]
             +
-            [f for f in forecasts]
+            [_ for _ in positional_code(InitCond.dap)]
+            +
+            [_ for _ in gs_1h]
+            +
+            [_ for _ in next_weather_obs_daily[:, 0]/50.0]
+            +
+            [_ for _ in next_weather_obs_daily[:, 1]/8.0]
         )
-
-        # if self.observation_set in ['default', 'forecast']:
-        #     obs = np.array([
-        #                        day,
-        #                        month,
-        #                        dep,  # root-zone depletion
-        #                        InitCond.dap,  # days after planting
-        #                        InitCond.irr_cum,  # irrigation used so far
-        #                        InitCond.canopy_cover,
-        #                        InitCond.biomass,
-        #                        self.chosen_max_irr_season - InitCond.irr_cum,
-        #                        # InitCond.GrowthStage,
-        #                    ]
-        #                    + [f for f in forecast]
-        #                    # +[ir for ir in ir_sched]
-        #                    + [g for g in gs_1h]
-        #
-        #                    , dtype=np.float32).reshape(-1)
-        #
-        #
-        # else:
-        #     assert 1 == 2, 'no obs set'
-        #
+        # total length: 28
 
         self.local_sum += obs
         self.local_sumsq += np.square(obs)
@@ -484,7 +468,7 @@ class AquaCropEnv(gym.Env):
         # Log the observations and environment for debugging and correctness
         if self.logging:
             with open(f'ppo_running_log_{self.simcalyear}_{self.seed}.txt', 'a') as f:
-                f.write( f'DaP: {InitCond.dap}, Dep: {dep:.2f}, Canopy: {InitCond.canopy_cover:.2f}, Z_root: {InitCond.z_root:.2f}, Biomass: {InitCond.biomass:.2f}, Yield: {InitCond.DryYield:.2f}\n')
+                f.write(f'DaP: {InitCond.dap}, Dep: {dep:.2f}, Canopy: {InitCond.canopy_cover:.2f}, Z_root: {InitCond.z_root:.2f}, Biomass: {InitCond.biomass:.2f}, Yield: {InitCond.DryYield:.2f}\n')
 
         self.episode_observations.append(obs)
         if self.get_weather_obs:

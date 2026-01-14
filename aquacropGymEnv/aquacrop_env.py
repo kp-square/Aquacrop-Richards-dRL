@@ -65,7 +65,8 @@ def get_crop_params(crop_type):
     cotton_params = {'CGC_CD': 0.12, 'CDC_CD': 0.063, 'CCx': 0.92, 'Kcb': 1.15, 'HI0': 0.34, 'WP': 15.5,
                      'EmergenceCD': 4, 'MaxRootingCD': 80, 'SenescenceCD': 85, 'MaturityCD': 164, 'FloweringCD': 53,
                      'Tbase': 15.6, 'HIstartCD': 55, 'YldFormCD': 85, 'Zmax': 1.8, 'Zmin': 0.3, 'SwitchGDD': 1, 'h1': -0.1,
-                     'h2': -0.2, 'h50':-8.0, 'h4': -150.0, 'vrugt_z_star_coeff': 0.2, 'vrugt_non_linearity': 1.0, 'p_up1': 0.4,                                                                       'fshape_w1':3.5, 'stress_adjust_param': 0.8, 'PlantPop':80000, 'p_up2': 0.7, 'p_up3': 0.7, 'p_up4': 0.8}
+                     'h2': -0.2, 'h50':-8.0, 'h4': -150.0, 'vrugt_z_star_coeff': 0.2, 'vrugt_non_linearity': 1.0, 'p_up1': 0.4,
+                     'fshape_w1':3.5, 'stress_adjust_param': 0.8, 'PlantPop':80000, 'p_up2': 0.7, 'p_up3': 0.7, 'p_up4': 0.8}
 
     # I may need to test for corn later
     # source: https://extension.missouri.edu/media/wysiwyg/Extensiondata/CountyPages/Scott/Irrigation/Estimated-Water-Use-Corn-Georgia.pdf

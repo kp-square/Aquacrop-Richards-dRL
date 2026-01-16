@@ -1,4 +1,4 @@
-from ga_baseline2 import GA
+from ga_de import GA
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
@@ -16,7 +16,6 @@ def str_to_bool(value: str) -> bool:
         return False
     else:
         raise argparse.ArgumentTypeError(f"'{value}' is not a valid boolean value. Use 'true' or 'false'.")
-
 
 
 def train(train_envs, hyperparameters, eval_on_base_policy):
@@ -56,7 +55,7 @@ def test(train_envs, hyperparameters, actor_model):
 
 def main(args):
     hyperparameters = {
-        'train_time_steps': 10,
+        'train_time_steps': 5,
         'train_envs_per_batch': 8,
         'val_envs_n': 5,
         'max_time_steps_per_episode': 30,

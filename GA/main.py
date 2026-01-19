@@ -70,7 +70,8 @@ def main(args):
         'ent_coef': 0.05,
         'seed': args.seed,
         'use_richards': args.use_richards,
-        'parallel': args.parallel
+        'parallel': args.parallel,
+        'days_to_irr': args.days_to_irr
     }
     use_richards = args.use_richards
     action_set = args.action_set
@@ -88,6 +89,7 @@ def main(args):
     config['gendf'] = weather_df
     config['use_richards'] = use_richards
     config['action_set'] = action_set
+    config['days_to_irr'] = args.days_to_irr
 
     print("Creating AquaCrop environment...")
     train_envs = []
@@ -116,6 +118,7 @@ if __name__ == '__main__':
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--year", type=int, required=False, default=0)
+    parser.add_argument("--days_to_irr", type=int, required=False, default=7)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

@@ -374,7 +374,7 @@ class PPO:
                 test_results[simcalyear]['irr'] = irr_results
                 test_results[simcalyear]['reward'] = reward
         if log_results:
-            with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
+            with open(f'{self.seed}_d{self.days_to_irr}_{self.model_type}_test_results.json', 'w') as f:
                 json.dump(test_results, f, indent=2)
         self.logger['validation_reward'] = sum(val_rewards)/max(1, len(val_rewards))
 
@@ -497,11 +497,11 @@ class PPO:
 
             if iterations_so_far % self.save_freq == 0:
                 if self.use_richards:
-                    torch.save(self.actor.state_dict(), f'./{self.seed}_richards_ppo_actor.pth')
-                    torch.save(self.critic.state_dict(), f'./{self.seed}_richards_ppo_critic.pth')
+                    torch.save(self.actor.state_dict(), f'./{self.seed}_d{self.days_to_irr}_richards_ppo_actor.pth')
+                    torch.save(self.critic.state_dict(), f'./{self.seed}_d{self.days_to_irr}_richards_ppo_critic.pth')
                 else:
-                    torch.save(self.actor.state_dict(), f'./{self.seed}_ppo_actor.pth')
-                    torch.save(self.critic.state_dict(), f'./{self.seed}_ppo_critic.pth')
+                    torch.save(self.actor.state_dict(), f'./{self.seed}_d{self.days_to_irr}_ppo_actor.pth')
+                    torch.save(self.critic.state_dict(), f'./{self.seed}_d{self.days_to_irr}_ppo_critic.pth')
             avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
             all_rewards.append(avg_ep_rewards)
 
@@ -525,6 +525,7 @@ class PPO:
 
         self.seed = 45
         self.save_freq = 10
+        self.days_to_irr = 7  # default irrigation interval
 
         for param, val in hyperparameters.items():
             exec('self.' + param + ' = ' + str(val))
@@ -567,9 +568,9 @@ class PPO:
         avg_critic_loss = str(round(avg_critic_loss, 5))
 
         if self.use_richards:
-            log_file = open(f"{self.seed}_ppo_richards_training_log.txt", "a")
+            log_file = open(f"{self.seed}_d{self.days_to_irr}_ppo_richards_training_log.txt", "a")
         else:
-            log_file = open(f"{self.seed}_ppo_training_log.txt", "a")
+            log_file = open(f"{self.seed}_d{self.days_to_irr}_ppo_training_log.txt", "a")
 
         # Print logging statements
         print(file=log_file, flush=True)

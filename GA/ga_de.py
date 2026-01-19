@@ -258,6 +258,7 @@ class GA_DE:
         """Initialize hyperparameters from input dictionary."""
         self.seed = 45
         self.save_freq = 10
+        self.days_to_irr = 7  # default irrigation interval
 
         for param, val in hyperparameters.items():
             if param in ['seed', 'number_of_training_years', 'val_envs_n',
@@ -545,7 +546,7 @@ class GA_DE:
                 }
 
         if log_results:
-            with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
+            with open(f'{self.seed}_d{self.days_to_irr}_{self.model_type}_test_results.json', 'w') as f:
                 json.dump(test_results, f, indent=2)
 
         self.logger['validation_reward'] = sum(val_rewards) / max(1, len(val_rewards))
@@ -682,7 +683,7 @@ class GA_DE:
             'training_history': self.logger['generation_rewards']
         }
 
-        with open(f'{self.seed}_{self.model_type}_best_policy.json', 'w') as f:
+        with open(f'{self.seed}_d{self.days_to_irr}_{self.model_type}_best_policy.json', 'w') as f:
             json.dump(policy_results, f, indent=2)
 
         return self.best_reward
@@ -832,7 +833,7 @@ class GA_DE:
             'training_history': self.logger['generation_rewards']
         }
 
-        with open(f'{self.seed}_{self.model_type}_best_policy.json', 'w') as f:
+        with open(f'{self.seed}_d{self.days_to_irr}_{self.model_type}_best_policy.json', 'w') as f:
             json.dump(policy_results, f, indent=2)
 
         return self.best_reward
@@ -843,7 +844,7 @@ class GA_DE:
         self.logger['delta_t'] = time.time_ns()
         delta_t = (self.logger['delta_t'] - delta_t) / 1e9
 
-        log_filename = f"{self.seed}_de{'_richards' if self.use_richards else ''}_training_log.txt"
+        log_filename = f"{self.seed}_d{self.days_to_irr}_de{'_richards' if self.use_richards else ''}_training_log.txt"
 
         with open(log_filename, "a") as log_file:
             print(file=log_file)

@@ -148,7 +148,7 @@ def test(train_envs, hyperparameters, actor_model):
 
 def main(args):
     hyperparameters = {
-        'train_time_steps': 1_000_000,
+        'train_time_steps': args.train_time_steps,
         'train_envs_per_batch': 16,
         'val_envs_n': 5,
         'max_time_steps_per_episode': 30,
@@ -156,14 +156,15 @@ def main(args):
         'total_years': 21,
         'gamma': 0.99,
         'n_updates_per_iteration': 15,
-        'batch_size': 64,
+        'batch_size': args.batch_size,
         'lr': 1.0e-04,
         'clip': 0.2,
         'lamda': 0.98,
         'ent_coef': 0.05,
         'seed': args.seed,
         'use_richards': args.use_richards,
-        'parallel': args.parallel
+        'parallel': args.parallel,
+        'days_to_irr': args.days_to_irr
     }
     use_richards = args.use_richards
     action_set = args.action_set
@@ -181,6 +182,7 @@ def main(args):
     config['gendf'] = weather_df
     config['use_richards'] = use_richards
     config['action_set'] = action_set
+    config['days_to_irr'] = args.days_to_irr
 
     print("Creating AquaCrop environment...")
     train_envs = []
@@ -210,6 +212,9 @@ if __name__ == '__main__':
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--year", type=int, required=False, default=0)
+    parser.add_argument("--train_time_steps", type=int, required=False, default=50_000)
+    parser.add_argument("--batch_size", type=int, required=False, default=64)
+    parser.add_argument("--days_to_irr", type=int, required=False, default=7)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

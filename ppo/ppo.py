@@ -97,7 +97,6 @@ def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_epis
         if done:
             break
 
-    actor.train()
     ep_length = ep_t + 1
     return ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals
 
@@ -140,6 +139,7 @@ class PPO:
         self.log_results = True
         self.train_envs_per_batch = 16
         self.model_type = 'ppo'
+        self.finetune = False
         self._init_hyperparameters(hyperparameters)
 
         self.val_years = self.total_years - self.number_of_training_years
@@ -148,6 +148,12 @@ class PPO:
 
         if self.use_richards:
             self.model_type += '_richards'
+
+        if self.finetune:
+            self.model_type += '_ft'
+
+        self.actor_model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_actor.pth'
+        self.critic_model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_critic.pth'
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
         if type(train_envs[0].action_space) is gym.spaces.Box:
@@ -158,8 +164,14 @@ class PPO:
         self.actor = policy_class(self.obs_dim, self.action_dim)  # predicts action probability
         self.critic = critic_class(self.obs_dim, 1)  # evaluates the action
 
-        self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
-        self.critic_optim = Adam(self.critic.parameters(), lr=1e-3)
+        if not self.finetune:
+            self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
+            self.critic_optim = Adam(self.critic.parameters(), lr=1e-3)
+        else:
+            self.actor_optim = Adam(self.actor.parameters(), lr=1e-5)
+            self.critic_optim = Adam(self.critic.parameters(), lr=1e-5)
+            self.ent_coef = 0.01
+            self.clip = 0.1
 
         self.cov_var = torch.full(size=(self.action_dim,), fill_value=0.5)
         self.covariance_matrix = torch.diag(self.cov_var)
@@ -339,6 +351,8 @@ class PPO:
 
 
     def validate(self, log_results=False, allyears = False):
+        self.actor.eval()
+        self.critic.eval()
         without_replacement = [self.number_of_training_years + (i % self.val_years) for i in (range(self.val_envs_n))]
         if allyears:
             without_replacement = [i for i in range(self.number_of_training_years + self.val_years)]
@@ -377,6 +391,8 @@ class PPO:
             with open(f'{self.seed}_d{self.days_to_irr}_{self.model_type}_test_results.json', 'w') as f:
                 json.dump(test_results, f, indent=2)
         self.logger['validation_reward'] = sum(val_rewards)/max(1, len(val_rewards))
+        self.actor.train()
+        self.critic.train()
 
 
     def learn(self, total_time_steps):
@@ -385,8 +401,13 @@ class PPO:
         all_rewards = []
         time_steps_so_far = 0
         iterations_so_far = 0
-        actor_sch = LinearLR(self.actor_optim, start_factor=1.0, end_factor=1e-5, total_iters=total_time_steps)
-        critic_sch = LinearLR(self.critic_optim, start_factor=1.0, end_factor=1e-5, total_iters=total_time_steps)
+        timesteps_per_iter = (168/self.days_to_irr) * len(self.train_envs)
+        actor_sch = LinearLR(self.actor_optim, start_factor=1.0, end_factor=1e-5, total_iters=total_time_steps//timesteps_per_iter)
+        critic_sch = LinearLR(self.critic_optim, start_factor=1.0, end_factor=1e-5, total_iters=total_time_steps//timesteps_per_iter)
+
+        best_validation_reward = float('-inf')
+        self.validate(log_results=False)
+        actor_model_path = ''
         # Training Loop
         while time_steps_so_far < total_time_steps:
             self.actor.eval()
@@ -495,13 +516,11 @@ class PPO:
             critic_sch.step()
             self.validate(log_results=False)
 
-            if iterations_so_far % self.save_freq == 0:
-                if self.use_richards:
-                    torch.save(self.actor.state_dict(), f'./{self.seed}_d{self.days_to_irr}_richards_ppo_actor.pth')
-                    torch.save(self.critic.state_dict(), f'./{self.seed}_d{self.days_to_irr}_richards_ppo_critic.pth')
-                else:
-                    torch.save(self.actor.state_dict(), f'./{self.seed}_d{self.days_to_irr}_ppo_actor.pth')
-                    torch.save(self.critic.state_dict(), f'./{self.seed}_d{self.days_to_irr}_ppo_critic.pth')
+            if self.logger['validation_reward'] > best_validation_reward:
+                best_validation_reward = self.logger['validation_reward']
+                torch.save(self.actor.state_dict(), self.actor_model_path)
+                torch.save(self.critic.state_dict(), self.critic_model_path)
+                
             avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
             all_rewards.append(avg_ep_rewards)
 
@@ -511,13 +530,14 @@ class PPO:
                 self.logger['actor_losses'] = []
                 self.logger['critic_losses'] = []
 
+        self.actor.load_state_dict(torch.load(self.actor_model_path))
         self.validate(log_results=True)
         return np.mean(all_rewards)
 
 
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1
-        self.max_time_steps_per_episode = 30
+        self.max_time_steps_per_episode = 100
         self.n_updates_per_iteration = 10
         self.lr = 0.005
         self.gamma = 0.95
@@ -567,10 +587,7 @@ class PPO:
         avg_actor_loss = str(round(avg_actor_loss, 5))
         avg_critic_loss = str(round(avg_critic_loss, 5))
 
-        if self.use_richards:
-            log_file = open(f"{self.seed}_d{self.days_to_irr}_ppo_richards_training_log.txt", "a")
-        else:
-            log_file = open(f"{self.seed}_d{self.days_to_irr}_ppo_training_log.txt", "a")
+        log_file = open(f"{self.seed}_d{self.days_to_irr}_{self.model_type}_training_log.txt", "a")
 
         # Print logging statements
         print(file=log_file, flush=True)

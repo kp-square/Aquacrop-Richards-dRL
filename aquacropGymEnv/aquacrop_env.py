@@ -430,11 +430,13 @@ class AquaCropEnv(gym.Env):
         #if self.get_weather_obs:
         start = (self.model._clock_struct.time_step_counter) * (24 if self.use_richards else 1)
         end = start + self.days_to_irr * (24 if self.use_richards else 1)
-        next_weather_obs = self.model.weather_df.values[start:end, 2:4]  # get precipitation and ET0
+        
 
         if self.use_richards:
+            next_weather_obs = self.model.weather_df.values[start:end, 1:3]
             next_weather_obs_daily = next_weather_obs.reshape(-1, 24, 2).sum(axis=1)
         else:
+            next_weather_obs = self.model.weather_df.values[start:end, 2:4]
             next_weather_obs_daily = next_weather_obs.copy()
 
         # put growth stage in one-hot format

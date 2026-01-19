@@ -27,56 +27,67 @@ NUM_WORKERS = os.cpu_count() if os.cpu_count() else 4
 
 _config = dict(
     name='south_carolina_cotton',
-    gendf=None,
-    year1=2003,
-    year2=2018,
-    max_year=2023,
-    crop='Cotton',
-    planting_date='04/02',
-    soil='SandyLoam',
-    dayshift=1,
-    include_rain=True,
-    days_to_irr=7,
-    max_irr=19.0,
-    max_irr_season=1500,
-    irr_cap_half_DAP=-999,
+    gendf=None,  # generated and processed weather dataframe
+    year1=2003,  # lower bound on train years
+    year2=2018,  # upper bound on train years
+    max_year=2023, # latest year
+    crop='Cotton',  # crop type (str or CropClass)
+    planting_date='04/02',  # Typical South Carolina cotton planting date (adjust as needed)
+    soil='SandyLoam',  # Common soil type for cotton in SC (adjust to specific region if needed)
+    dayshift=1,  # maximum number of days to simulate at start of season (randomly drawn)
+    include_rain=True,  # Include rainfall in the simulation
+    days_to_irr=7,  # number of days (sim steps) to take between irrigation decisions
+    max_irr=19.0,  # maximum irrigation depth per event (mm) -  adjust as needed for SC
+    max_irr_season=1500,  # maximum irrigation appl for season (mm) - adjust based on typical SC cotton needs
+    irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
-    crop_price=628,
-    irrigation_cost=1.0,
-    fixed_cost=1050,
-    best=np.ones(1000) * -1000,
+    # initial water content (adjust based on typical SC conditions)
+    crop_price=628,  # $/ton - Example cotton price (adjust to current market price)
+    irrigation_cost=1.0,  # $/ha-mm - Example cost (adjust to local SC costs)
+    fixed_cost=1050,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
+    best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
-    normalize_obs=True,
+    normalize_obs=False,
     normalize_reward=False,
     action_set='binary',
-    forecast_lead_time=7,
+    forecast_lead_time=7,  # number of days perfect forecast if using observation set x
     evaluation_run=False,
-    CO2conc=400,
-    simcalyear=2008,
+    CO2conc=400, # Georgia CO2 concentration
+    simcalyear=2018,
     simstartyear=2003,
-    use_richards=False,
-    soil_texture={'soil_types': ['SandyLoam'], 'depths': [3.0], 'sand': [75], 'silt': [10], 'clay': [15]},
+    use_richards=True,
+    soil_texture={'soil_types': ['LoamySand', 'Sand', 'Sand', 'Sand', 'SandyLoam', 'LoamySand' ],
+                  'depths': [0.15, 0.3, 0.46, 0.61, 0.76, 0.91],
+                  'sand': [85.2, 88.8, 88.8, 83.2, 79.2, 82.8],
+                  'silt': [8.4, 8.8, 6.4, 10.4, 8.4, 6.8],
+                  'clay': [6.4, 2.4, 4.8, 6.4, 12.4, 10.4]},
+
     get_weather_obs=False,
     use_intermediate_reward=False
 )
 
 
-# --- HELPER FUNCTIONS ---
 def get_crop_params(crop_type):
+    # source: https://open.clemson.edu/cgi/viewcontent.cgi?article=2297&context=all_theses
+    cotton_params = {'CGC_CD': 0.12, 'CDC_CD': 0.063, 'CCx': 0.92, 'Kcb': 1.15, 'HI0': 0.34, 'WP': 15.5,
+                     'EmergenceCD': 4, 'MaxRootingCD': 80, 'SenescenceCD': 85, 'MaturityCD': 164, 'FloweringCD': 53,
+                     'Tbase': 15.6, 'HIstartCD': 55, 'YldFormCD': 85, 'Zmax': 1.8, 'Zmin': 0.3, 'SwitchGDD': 1, 'h1': -0.1,
+                     'h2': -0.2, 'h50':-8.0, 'h4': -150.0, 'vrugt_z_star_coeff': 0.2, 'vrugt_non_linearity': 1.0, 'p_up1': 0.4,
+                     'fshape_w1':3.5, 'stress_adjust_param': 0.8, 'PlantPop':80000, 'p_up2': 0.7, 'p_up3': 0.7, 'p_up4': 0.8}
 
-    cotton_params = {'CGC_CD': 0.12, 'CDC_CD': 0.10, 'CCx': 0.92, 'Kcb': 1.2, 'HI0': 0.30, 'WP': 16.5,
-                     'EmergenceCD': 5, 'MaxRootingCD': 80, 'SenescenceCD': 80, 'MaturityCD': 164, 'FloweringCD': 35,
-                     'Tbase': 15.6, 'HIstartCD': 50, 'YldFormCD': 85, 'Zmax': 1.5, 'Zmin': 0.3, 'SwitchGDD': 1,
-                     'h1': -0.1, 'h2': -0.2, 'h50': -8.0, 'h4': -150.0, 'vrugt_z_star_coeff': 0.2,
-                     'vrugt_non_linearity': 1.0, 'p_up1': 0.4, 'fshape_w1': 3.5, 'stress_adjust_param': 0.8,
-                     'PlantPop': 80000, 'p_up2': 0.7, 'p_up3': 0.7, 'p_up4': 0.8}
-
+    # I may need to test for corn later
+    # source: https://extension.missouri.edu/media/wysiwyg/Extensiondata/CountyPages/Scott/Irrigation/Estimated-Water-Use-Corn-Georgia.pdf
+    # source: https://www.sciencedirect.com/science/article/pii/S0378377418317128?casa_token=3li4XZy-0EIAAAAA:sz1Z1SeThgCzLiVUpZ6JqB0Le_b9ipfAZsexuLDjgHRmyLZi9jzQUP-HvFvriLw1TZioBxnjHA
     corn_params = {'CCx': 0.94, 'Zmax': 1.6, 'CGC_CD': 0.137, 'Kcb': 1.05, 'HI0': 0.58, 'WP': 33.7,
                    'EmergenceCD': 7, 'MaxRootingCD': 79, 'SenescenceCD': 105, 'Tbase': 10, 'MaturityCD': 122,
                    'FloweringCD': 15, "HIstartCD": 80, 'YldFormCD': 35, 'SwitchGDD': 1}
 
     params = {'cotton': cotton_params, 'corn': corn_params}
     return params[crop_type.lower()]
+
+def get_soil_params():
+    soil_params = {'horton_k_dash': 1.0, 'horton_gamma': 10, 'k_beta': 1.0}
+    return soil_params
 
 
 def define_soil(soil_types, dzz, sand, clay, silt):
@@ -247,6 +258,10 @@ def main():
     )
 
     soil = define_soil(soil_types_d, dz, sand_d, clay_d, silt_d)
+    soil_params = get_soil_params()
+    soil.horton_k_dash = soil_params['horton_k_dash']
+    soil.horton_gamma = soil_params['horton_gamma']
+    soil.k_beta = soil_params['k_beta']
     start_date = datetime.date(year=simcalyear, month=month, day=day)
     start_delay_days = 7
     INTERVAL_DAYS = 7

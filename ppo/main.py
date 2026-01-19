@@ -1,5 +1,5 @@
-from ppo import PPO
-from network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
+from .ppo import PPO
+from .network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -151,10 +151,10 @@ def main(args):
         'train_time_steps': args.train_time_steps,
         'train_envs_per_batch': 16,
         'val_envs_n': 5,
-        'max_time_steps_per_episode': 30,
+        'max_time_steps_per_episode': 100,
         'number_of_training_years': 16,
         'total_years': 21,
-        'gamma': 0.99,
+        'gamma': args.gamma,
         'n_updates_per_iteration': 15,
         'batch_size': args.batch_size,
         'lr': 1.0e-04,
@@ -164,7 +164,8 @@ def main(args):
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel,
-        'days_to_irr': args.days_to_irr
+        'days_to_irr': args.days_to_irr,
+        'finetune': args.finetune,
     }
     use_richards = args.use_richards
     action_set = args.action_set
@@ -215,6 +216,8 @@ if __name__ == '__main__':
     parser.add_argument("--train_time_steps", type=int, required=False, default=50_000)
     parser.add_argument("--batch_size", type=int, required=False, default=64)
     parser.add_argument("--days_to_irr", type=int, required=False, default=7)
+    parser.add_argument("--gamma", type=float, required=False, default=0.99)
+    parser.add_argument("--finetune", type=str_to_bool, required=False, default=False)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

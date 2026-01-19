@@ -1,4 +1,4 @@
-from ga_de import GA
+from .ga_de import GA
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
@@ -55,10 +55,10 @@ def test(train_envs, hyperparameters, actor_model):
 
 def main(args):
     hyperparameters = {
-        'train_time_steps': 5,
-        'train_envs_per_batch': 8,
+        'train_time_steps': 1000,
+        'train_envs_per_batch': 32,
         'val_envs_n': 5,
-        'max_time_steps_per_episode': 30,
+        'max_time_steps_per_episode': 100,
         'number_of_training_years': 16,
         'total_years': 21,
         'gamma': 0.99,

@@ -15,3 +15,4 @@ logs/
 *.zip
 *.json
 *.pth
+*.err

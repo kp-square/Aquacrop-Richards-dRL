@@ -62,6 +62,10 @@ def validate_results(env, actor, num, seed, use_base_policy=False):
         date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(
             days=env.model._init_cond.dap - 1)
         irr_results[f'{date}'] = env.action_depths[int(action)]
+        # logfile = f'../local_logs/{env.simcalyear}_{"richards" if env.use_richards else "aq"}_observations.txt'
+        # with open(logfile, 'a') as f:
+        #     mobs = [round(x, 3) for x in obs]
+        #     f.write(f'{date}: {str(mobs)}\n')
         done = terminated or truncated
         if done:
             break
@@ -119,6 +123,21 @@ def val_worker_unpacker(params):
     return validate_results(*params)
 
 
+def get_ga_actions(policy, observations):
+    """Get action from GA threshold policy."""
+    actions = []
+    for obs in observations:
+        growth_stage_idx = obs[9:13].tolist().index(1)
+        next_week_rain_norm = obs[13:20].sum() / 7
+        soil_moisture_depletion = obs[0]
+
+        if soil_moisture_depletion > policy[growth_stage_idx] and next_week_rain_norm < policy[growth_stage_idx + 4]:
+            actions.append(1)  # Irrigate
+        else:
+            actions.append(0)  # Do not irrigate
+    return torch.tensor(actions, dtype=torch.float)
+
+
 class PPO:
     def __init__(self, policy_class, critic_class, train_envs, **hyperparameters):
         assert (type(train_envs[0].observation_space) is gym.spaces.Box)
@@ -140,6 +159,8 @@ class PPO:
         self.train_envs_per_batch = 16
         self.model_type = 'ppo'
         self.finetune = False
+        self.ga_policy = []
+        self.use_behavior_cloning = False
         self._init_hyperparameters(hyperparameters)
 
         self.val_years = self.total_years - self.number_of_training_years
@@ -151,6 +172,9 @@ class PPO:
 
         if self.finetune:
             self.model_type += '_ft'
+
+        if self.use_behavior_cloning:
+            self.model_type += '_bc'
 
         self.actor_model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_actor.pth'
         self.critic_model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_critic.pth'
@@ -176,6 +200,7 @@ class PPO:
         self.cov_var = torch.full(size=(self.action_dim,), fill_value=0.5)
         self.covariance_matrix = torch.diag(self.cov_var)
         self.counter = 0
+
 
         self.logger = {
             'delta_t': time.time_ns(),
@@ -282,7 +307,6 @@ class PPO:
 
         return torch.tensor(batch_advantages, dtype=torch.float), torch.tensor(targets, dtype=torch.float)
 
-
     def get_action(self, obs):
         mean = self.actor(obs)
         dist = MultivariateNormal(mean, self.covariance_matrix)
@@ -292,7 +316,6 @@ class PPO:
         if self.deterministic:
             return mean.detach().numpy(), 1.0
         return action.detach().numpy(), log_prob.detach()
-
 
     def evaluate(self, batch_obs, batch_acts):
         critic_values = self.critic(batch_obs).squeeze()
@@ -310,7 +333,6 @@ class PPO:
             entropy = dist.entropy()
 
         return critic_values, log_prob, entropy
-
 
     def evaluate_on_base_policy(self, use_test_envs):
         if use_test_envs:
@@ -348,7 +370,6 @@ class PPO:
         avg_reward = sum(rewards) / max(1, len(rewards))
         max_reward = max(rewards)
         return avg_reward, max_reward, all_irr_results
-
 
     def validate(self, log_results=False, allyears = False):
         self.actor.eval()
@@ -394,20 +415,19 @@ class PPO:
         self.actor.train()
         self.critic.train()
 
-
     def learn(self, total_time_steps):
         print(f"Learning... Running {self.max_time_steps_per_episode} time steps per episode, ", end='')
         print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
         all_rewards = []
         time_steps_so_far = 0
         iterations_so_far = 0
-        timesteps_per_iter = (168/self.days_to_irr) * len(self.train_envs)
-        actor_sch = LinearLR(self.actor_optim, start_factor=1.0, end_factor=1e-5, total_iters=total_time_steps//timesteps_per_iter)
-        critic_sch = LinearLR(self.critic_optim, start_factor=1.0, end_factor=1e-5, total_iters=total_time_steps//timesteps_per_iter)
+        timesteps_per_iter = (168//self.days_to_irr) * len(self.train_envs)
+        actor_sch = LinearLR(self.actor_optim, start_factor=1.0, end_factor=1e-2, total_iters=total_time_steps//timesteps_per_iter)
+        critic_sch = LinearLR(self.critic_optim, start_factor=1.0, end_factor=1e-2, total_iters=total_time_steps//timesteps_per_iter)
 
         best_validation_reward = float('-inf')
         self.validate(log_results=False)
-        actor_model_path = ''
+        bc_loss = 0.0
         # Training Loop
         while time_steps_so_far < total_time_steps:
             self.actor.eval()
@@ -432,6 +452,11 @@ class PPO:
 
             # normalize the advantages
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-10)
+
+            bc_lambda0 = 1.0
+            bc_lambda1 = 0.95
+            current_max_advantage = max(0.0, advantages.max().item())
+            bc_weight = bc_lambda0 * (bc_lambda1 ** iterations_so_far) * current_max_advantage
 
             total_samples = advantages.size(0)
             assert (total_samples > self.batch_size)
@@ -463,6 +488,11 @@ class PPO:
                     mb_adv = advantages[batch_idx]
                     mb_targets = targets[batch_idx]
 
+                    if self.use_behavior_cloning:
+                        expert_acts = get_ga_actions(self.ga_policy, mb_obs)
+                        _, ga_log_probs, _ = self.evaluate(mb_obs, expert_acts)
+                        bc_loss = -ga_log_probs.mean() * bc_weight
+
                     critic_values, curr_log_probs, entropy = self.evaluate(mb_obs, mb_acts)
                     log_ratios = curr_log_probs - mb_log_probs
                     ratios = torch.exp(log_ratios)
@@ -478,7 +508,9 @@ class PPO:
                     actor_loss_2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * mb_adv
                     L_clipped = -torch.min(actor_loss_1, actor_loss_2).mean()
                     entropy_loss = entropy.mean()
-                    actor_loss = L_clipped - self.ent_coef * entropy_loss
+
+                    # if behavior cloning is being used bc_loss is non-zero else it's zero
+                    actor_loss = L_clipped + bc_loss - self.ent_coef * entropy_loss
 
                     # --- CRITIC LOSS ---
                     critic_loss = torch.nn.MSELoss()(critic_values.squeeze(), mb_targets)
@@ -534,7 +566,6 @@ class PPO:
         self.validate(log_results=True)
         return np.mean(all_rewards)
 
-
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1
         self.max_time_steps_per_episode = 100
@@ -564,7 +595,6 @@ class PPO:
             torch.backends.cudnn.deterministic = True
             torch.backends.cudnn.benchmark = False
             print(f"Successfully set seed to {self.seed}")
-
 
     def _log_summary(self):
         delta_t = self.logger['delta_t']

@@ -18,7 +18,7 @@ import random
 
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
-from ppo.network import ActorFeedForwardDiscreteNN, CriticFeedForwardNN
+from .network import ActorFeedForwardDiscreteNN, CriticFeedForwardNN
 
 
 def str_to_bool(value: str) -> bool:
@@ -242,7 +242,7 @@ def main(args):
     critic = pretrain_critic(
         critic, envs, policy,
         num_episodes=args.num_envs,
-        gamma=0.99,
+        gamma=args.gamma,
         epochs=args.critic_epochs,
         batch_size=args.batch_size,
         lr=args.lr,
@@ -275,5 +275,6 @@ if __name__ == '__main__':
     parser.add_argument("--critic_epochs", type=int, default=50)
     parser.add_argument("--batch_size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--gamma", type=float, default=0.99)
     args = parser.parse_args()
     main(args)

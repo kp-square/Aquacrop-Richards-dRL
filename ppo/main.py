@@ -7,6 +7,8 @@ from aquacrop.aquacrop.utils import prepare_weather, get_filepath
 import argparse
 import gymnasium as gym
 import optuna
+import numpy as np
+import json
 
 
 def str_to_bool(value: str) -> bool:
@@ -146,6 +148,13 @@ def test(train_envs, hyperparameters, actor_model):
     model.validate(log_results=True)
 
 
+def get_ga_policy(policy_path):
+    with open(policy_path, 'r') as f:
+        ga_results = json.load(f)
+    policy = ga_results['best_policy']
+    return policy
+
+
 def main(args):
     hyperparameters = {
         'train_time_steps': args.train_time_steps,
@@ -167,6 +176,7 @@ def main(args):
         'days_to_irr': args.days_to_irr,
         'finetune': args.finetune,
     }
+
     use_richards = args.use_richards
     action_set = args.action_set
     assert(action_set in ['depth', 'binary', 'depth_discreet'])
@@ -184,6 +194,10 @@ def main(args):
     config['use_richards'] = use_richards
     config['action_set'] = action_set
     config['days_to_irr'] = args.days_to_irr
+
+    if args.ga_policy_path:
+        hyperparameters["ga_policy"] = get_ga_policy(args.ga_policy_path)
+        hyperparameters["use_behavior_cloning"] = True
 
     print("Creating AquaCrop environment...")
     train_envs = []
@@ -206,18 +220,19 @@ if __name__ == '__main__':
     parser.add_argument("--critic_model", type=str, required=False, default='')
     parser.add_argument("--seed", type=int, required=False, default=62)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
-    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--year", type=int, required=False, default=0)
-    parser.add_argument("--train_time_steps", type=int, required=False, default=50_000)
+    parser.add_argument("--train_time_steps", type=int, required=False, default=10_000)
     parser.add_argument("--batch_size", type=int, required=False, default=64)
     parser.add_argument("--days_to_irr", type=int, required=False, default=7)
     parser.add_argument("--gamma", type=float, required=False, default=0.99)
     parser.add_argument("--finetune", type=str_to_bool, required=False, default=False)
+    parser.add_argument("--ga_policy_path", type=str, required=False, default='')
     args = parser.parse_args()
     if not args.optimize:
         main(args)

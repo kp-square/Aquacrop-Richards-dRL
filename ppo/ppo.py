@@ -123,7 +123,7 @@ def val_worker_unpacker(params):
     return validate_results(*params)
 
 
-def get_ga_actions(policy, observations):
+def get_ga_actions(policy, observations, action_dim):
     """Get action from GA threshold policy."""
     actions = []
     for obs in observations:
@@ -132,7 +132,7 @@ def get_ga_actions(policy, observations):
         soil_moisture_depletion = obs[0]
 
         if soil_moisture_depletion > policy[growth_stage_idx] and next_week_rain_norm < policy[growth_stage_idx + 4]:
-            actions.append(1)  # Irrigate
+            actions.append(action_dim-1)  # Irrigate max value
         else:
             actions.append(0)  # Do not irrigate
     return torch.tensor(actions, dtype=torch.float)
@@ -489,7 +489,7 @@ class PPO:
                     mb_targets = targets[batch_idx]
 
                     if self.use_behavior_cloning:
-                        expert_acts = get_ga_actions(self.ga_policy, mb_obs)
+                        expert_acts = get_ga_actions(self.ga_policy, mb_obs, self.action_dim)
                         _, ga_log_probs, _ = self.evaluate(mb_obs, expert_acts)
                         bc_loss = -ga_log_probs.mean() * bc_weight
 

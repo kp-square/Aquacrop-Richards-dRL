@@ -55,8 +55,8 @@ def test(train_envs, hyperparameters, actor_model):
 
 def main(args):
     hyperparameters = {
-        'train_time_steps': 1000,
-        'train_envs_per_batch': 32,
+        'train_time_steps': args.train_time_steps,
+        'train_envs_per_batch': args.envs_per_batch,
         'val_envs_n': 5,
         'max_time_steps_per_episode': 100,
         'number_of_training_years': 16,
@@ -119,6 +119,8 @@ if __name__ == '__main__':
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--year", type=int, required=False, default=0)
     parser.add_argument("--days_to_irr", type=int, required=False, default=7)
+    parser.add_argument("--train_time_steps", type=int, required=False, default=1000)
+    parser.add_argument("--envs_per_batch", type=int, required=False, default=32)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

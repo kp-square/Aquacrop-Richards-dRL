@@ -1,5 +1,5 @@
-from .ppo import PPO
-from .network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
+from ppo import PPO
+from network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -232,7 +232,7 @@ if __name__ == '__main__':
     parser.add_argument("--days_to_irr", type=int, required=False, default=7)
     parser.add_argument("--gamma", type=float, required=False, default=0.99)
     parser.add_argument("--finetune", type=str_to_bool, required=False, default=False)
-    parser.add_argument("--ga_policy_path", type=str, required=False, default='')
+    parser.add_argument("--ga_policy_path", type=str, required=False, default='83_d7_de_best_policy.json')
     args = parser.parse_args()
     if not args.optimize:
         main(args)

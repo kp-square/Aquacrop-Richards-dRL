@@ -1,6 +1,6 @@
 import torch
 from torch import nn
-from torch.nn.functional import silu
+from torch.nn.functional import silu, softplus
 import numpy as np
 
 
@@ -70,8 +70,8 @@ class ActorFeedForwardContNN(nn.Module):
         self.model_type = 'ActorFeedforwardCont'
         self.layer1 = nn.Linear(in_dim, 120)
         self.layer2 = nn.Linear(120, 84)
-        self.layer3 = nn.Linear(84, out_dim)
-        self.log_std = nn.Parameter(torch.zeros(out_dim))
+        self.fc_alpha = nn.Linear(84, out_dim)
+        self.fc_beta = nn.Linear(84, out_dim)
 
         # Initialize hidden layers with Xavier
         nn.init.xavier_uniform_(self.layer1.weight, gain=nn.init.calculate_gain('relu'))
@@ -81,8 +81,11 @@ class ActorFeedForwardContNN(nn.Module):
 
         # --- RL-SPECIFIC TWEAK ---
         # Initialize the final layer with very small weights for a near-uniform initial policy
-        nn.init.uniform_(self.layer3.weight, -0.01, 0.01)
-        nn.init.constant_(self.layer3.bias, 0)
+        nn.init.uniform_(self.fc_alpha.weight, -0.01, 0.01)
+        nn.init.constant_(self.fc_alpha.bias, 0)
+
+        nn.init.uniform_(self.fc_beta.weight, -0.01, 0.01)
+        nn.init.constant_(self.fc_beta.bias, 0)
 
     def forward(self, obs):
         if isinstance(obs, np.ndarray):
@@ -90,9 +93,10 @@ class ActorFeedForwardContNN(nn.Module):
 
         out = silu(self.layer1(obs))
         out = silu(self.layer2(out))
-        mean = self.layer3(out)
+        alpha_raw = self.fc_alpha(out)
+        beta_raw = self.fc_beta(out)
         # expand to match the batch size
-        log_std = self.log_std.expand_as(mean)
-        std = torch.exp(log_std)
+        alpha = softplus(alpha_raw) + 1.0
+        beta = softplus(beta_raw) + 1.0
 
-        return mean, std
+        return alpha, beta

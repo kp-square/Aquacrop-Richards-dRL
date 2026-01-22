@@ -228,15 +228,8 @@ class AquaCropEnv(gym.Env):
 
         # crop and soil choice
 
-        crop = config['crop']
-
-
-        if isinstance(crop, str):
-            crop_params = get_crop_params(crop)
-            self.crop = Crop(crop, planting_date=f'{self.planting_month}/{self.planting_day}', **crop_params)
-        else:
-            assert isinstance(crop, Crop), "crop needs to be 'str' or 'CropClass'"
-            self.crop = crop
+        self.crop_type = config['crop']
+        self.crop = None
 
         soil_types_d, dz, sand_d, clay_d, silt_d = discretize_soil_texture(self.soil_texture['soil_types'], self.soil_texture['depths'], self.soil_texture['sand'], self.soil_texture['silt'], self.soil_texture['clay'], self.use_richards)
         soil = define_soil(soil_types_d, dz, sand_d, clay_d, silt_d)
@@ -283,6 +276,7 @@ class AquaCropEnv(gym.Env):
 
         self.mean = np.zeros(self.observation_space.shape)
         self.var = np.ones(self.observation_space.shape)
+        self.random_init = True
 
 
     def states(self):
@@ -330,14 +324,21 @@ class AquaCropEnv(gym.Env):
         # create and initialize model
 
         self.month = self.planting_month #+ self.np_random.integers(0, 2)
-        self.day = self.planting_day #+ self.np_random.integers(0, 25)
+        self.day = self.planting_day
+
+        if self.random_init:
+            self.day += self.np_random.integers(0, 15)
 
         soil_copy = copy.deepcopy(self.soil)
-        crop_copy = copy.deepcopy(self.crop)
-        crop_copy.planting_date = f'{self.month}/{self.day}'
-        init_wc_value =  self.soil.profile.th_fc #* (self.np_random.integers(70, 100)/100)
+        crop_params = get_crop_params(self.crop_type)
+        self.crop = Crop(self.crop_type, planting_date=f'{self.month}/{self.day}', **crop_params)
+        init_wc_value = self.soil.profile.th_fc
+
+        if self.random_init:
+            init_wc_value *= (self.np_random.integers(70, 100)/100)
+
         self.model = AquaCropModel(f'{self.simcalyear}/{self.month}/{self.day}', f'{self.simcalyear}/12/31',
-                                   self.wdf, soil_copy, crop_copy,
+                                   self.wdf, soil_copy, self.crop,
                                    irrigation_management=IrrigationManagement(irrigation_method=5,
                                                                               MaxIrr=self.chosen_max_irr_season),
                                    initial_water_content=InitialWaterContent(value=init_wc_value, wc_type='Num',
@@ -384,45 +385,45 @@ class AquaCropEnv(gym.Env):
         else:
             dep = 0
 
-        if self.use_richards:
-            past_days = min(7, self.model._clock_struct.time_step_counter)
-            start = max(0, (self.model._clock_struct.time_step_counter - past_days)*24)
-            end = self.model._clock_struct.time_step_counter * 24
-            forecast1_ = [sum(part) for part in np.split(self.model.weather_df.values[start:end, 1:3], past_days)]
-            forecast1 = np.mean(forecast1_, axis=0).flatten()
-            #forecast1 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
-
-            # calculate sum of daily precipitation and ETo for whole season so far
-            start2 = max(0, (self.model._clock_struct.time_step_counter - InitCond.dap)*24)
-            forecastsum = self.model.weather_df.values[start2:end, 1:3].sum(axis=0).flatten()
-
-            #  yesterday precipitation and ETo and irr
-            start2 = max(0, (self.model._clock_struct.time_step_counter - 1)*24)
-            forecast_lag1 = self.model.weather_df.values[start2:end, 1:3].sum(axis=0).flatten()
-
-            # calculate mean daily precipitation and ETo for next N days
-            start = self.model._clock_struct.time_step_counter*24
-            end = start + self.forecast_lead_time * 24
-            forecast2_ = [sum(part) for part in np.split(self.model.weather_df.values[start:end, 1:3], self.forecast_lead_time)]
-            forecast2 = np.mean(forecast2_, axis=0).flatten()
-
-        else:
-            start = max(0, self.model._clock_struct.time_step_counter - 7)
-            end = self.model._clock_struct.time_step_counter
-            forecast1 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
-
-            # calculate sum of daily precipitation and ETo for whole season so far
-            start2 = max(0, self.model._clock_struct.time_step_counter - InitCond.dap)
-            forecastsum = self.model.weather_df.values[start2:end, 2:4].sum(axis=0).flatten()
-
-            #  yesterday precipitation and ETo and irr
-            start2 = max(0, self.model._clock_struct.time_step_counter - 1)
-            forecast_lag1 = self.model.weather_df.values[start2:end, 2:4].flatten()
-
-            # calculate mean daily precipitation and ETo for next N days
-            start = self.model._clock_struct.time_step_counter
-            end = start + self.forecast_lead_time
-            forecast2 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
+        # if self.use_richards:
+        #     past_days = min(7, self.model._clock_struct.time_step_counter)
+        #     start = max(0, (self.model._clock_struct.time_step_counter - past_days)*24)
+        #     end = self.model._clock_struct.time_step_counter * 24
+        #     forecast1_ = [sum(part) for part in np.split(self.model.weather_df.values[start:end, 1:3], past_days)]
+        #     forecast1 = np.mean(forecast1_, axis=0).flatten()
+        #     #forecast1 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
+        #
+        #     # calculate sum of daily precipitation and ETo for whole season so far
+        #     start2 = max(0, (self.model._clock_struct.time_step_counter - InitCond.dap)*24)
+        #     forecastsum = self.model.weather_df.values[start2:end, 1:3].sum(axis=0).flatten()
+        #
+        #     #  yesterday precipitation and ETo and irr
+        #     start2 = max(0, (self.model._clock_struct.time_step_counter - 1)*24)
+        #     forecast_lag1 = self.model.weather_df.values[start2:end, 1:3].sum(axis=0).flatten()
+        #
+        #     # calculate mean daily precipitation and ETo for next N days
+        #     start = self.model._clock_struct.time_step_counter*24
+        #     end = start + self.forecast_lead_time * 24
+        #     forecast2_ = [sum(part) for part in np.split(self.model.weather_df.values[start:end, 1:3], self.forecast_lead_time)]
+        #     forecast2 = np.mean(forecast2_, axis=0).flatten()
+        #
+        # else:
+        #     start = max(0, self.model._clock_struct.time_step_counter - 7)
+        #     end = self.model._clock_struct.time_step_counter
+        #     forecast1 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
+        #
+        #     # calculate sum of daily precipitation and ETo for whole season so far
+        #     start2 = max(0, self.model._clock_struct.time_step_counter - InitCond.dap)
+        #     forecastsum = self.model.weather_df.values[start2:end, 2:4].sum(axis=0).flatten()
+        #
+        #     #  yesterday precipitation and ETo and irr
+        #     start2 = max(0, self.model._clock_struct.time_step_counter - 1)
+        #     forecast_lag1 = self.model.weather_df.values[start2:end, 2:4].flatten()
+        #
+        #     # calculate mean daily precipitation and ETo for next N days
+        #     start = self.model._clock_struct.time_step_counter
+        #     end = start + self.forecast_lead_time
+        #     forecast2 = self.model.weather_df.values[start:end, 2:4].mean(axis=0).flatten()
 
         # state
         # calculate daily precipitation and ETo for next days_to_irr days excluding current day
@@ -522,7 +523,7 @@ class AquaCropEnv(gym.Env):
         # if specifying depth from continuous range
 
         elif self.action_set in ['depth']:
-            action_depth = np.clip(action[0]*self.max_irr, 0, self.max_irr)
+            action_depth = np.clip(action[0] * self.max_irr, 0, self.max_irr)
             self.model._param_struct.IrrMngt.depth = action_depth
 
         # if deciding on soil-moisture targets

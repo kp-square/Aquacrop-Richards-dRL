@@ -14,25 +14,27 @@ ctx = get_context('spawn')
 
 def get_action(actor, obs, deterministic=False, action_space_type='Box'):
     if action_space_type == 'Box':
-        mean, std = actor(obs)
-        #covariance_matrix = torch.diag(std**2)
-        dist = torch.distributions.Normal(mean, std)
-        action = dist.sample()
-        log_prob = dist.log_prob(action)
-        entropy = dist.entropy()
+        alpha, beta = actor(obs)
 
         if deterministic:
-            return mean.detach().numpy(), 1.0, 0.0
+            action = alpha / (alpha + beta)
+            return action.detach().numpy(), 1.0, 0.0
+
+        dist = torch.distributions.Beta(alpha, beta)
+        action = dist.sample()
+        log_prob = dist.log_prob(action).sum(axis=-1)
+        entropy = dist.entropy()
 
     else:
         logits = actor(obs)
+
+        if deterministic:
+            return int(torch.argmax(logits).item()), 1.0, 0.0
+
         dist = torch.distributions.Categorical(logits=logits)
         action = dist.sample()
         log_prob = dist.log_prob(action)
         entropy = dist.entropy()
-
-        if deterministic:
-            return int(torch.argmax(logits).item()), 1.0, 0.0
 
     return action.detach().numpy(), log_prob.detach(), entropy.detach()
 
@@ -46,6 +48,7 @@ def base_policy_action(obs):
 def validate_results(env, actor, num, seed, use_base_policy=False):
     if use_base_policy:
         env.normalize_obs = False
+    env.random_init = False
     obs, _ = env.reset(options={'idx_year': num}, seed=num+seed)
     action_type = 'Box' if type(env.action_space) is gym.spaces.Box else 'Discrete'
     rewards = []
@@ -61,7 +64,10 @@ def validate_results(env, actor, num, seed, use_base_policy=False):
         rewards.append(reward)
         date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(
             days=env.model._init_cond.dap - 1)
-        irr_results[f'{date}'] = env.action_depths[int(action)]
+        if action_type == 'Box':
+            irr_results[f'{date}'] = round(env.max_irr * action.item(), 2)
+        else:
+            irr_results[f'{date}'] = env.action_depths[int(action)]
         # logfile = f'../local_logs/{env.simcalyear}_{"richards" if env.use_richards else "aq"}_observations.txt'
         # with open(logfile, 'a') as f:
         #     mobs = [round(x, 3) for x in obs]
@@ -69,6 +75,7 @@ def validate_results(env, actor, num, seed, use_base_policy=False):
         done = terminated or truncated
         if done:
             break
+    env.random_init = True
     return env.simcalyear, sum(rewards), irr_results
 
 
@@ -123,7 +130,7 @@ def val_worker_unpacker(params):
     return validate_results(*params)
 
 
-def get_ga_actions(policy, observations, action_dim):
+def get_ga_actions(policy, observations, action_dim, action_type):
     """Get action from GA threshold policy."""
     actions = []
     for obs in observations:
@@ -131,10 +138,17 @@ def get_ga_actions(policy, observations, action_dim):
         next_week_rain_norm = obs[13:20].sum() / 7
         soil_moisture_depletion = obs[0]
 
+        min_val = 0 if action_type == 'Discrete' else 0.01
+
         if soil_moisture_depletion > policy[growth_stage_idx] and next_week_rain_norm < policy[growth_stage_idx + 4]:
-            actions.append(action_dim-1)  # Irrigate max value
+            if action_type == 'Discrete':
+                actions.append(action_dim - 1)  # Irrigate max value
+            else:
+                actions.append(0.99)
         else:
-            actions.append(0)  # Do not irrigate
+            actions.append(min_val)  # Do not irrigate
+    if action_type == 'Box':
+        return torch.tensor(actions, dtype=torch.float).reshape(-1,1)
     return torch.tensor(actions, dtype=torch.float)
 
 
@@ -321,10 +335,9 @@ class PPO:
         critic_values = self.critic(batch_obs).squeeze()
 
         if self.action_space_type == 'Box':
-            mean, std = self.actor(batch_obs)
-            #covariance_matrix = torch.diag(std**2)
-            dist = torch.distributions.Normal(mean, std)
-            log_prob = dist.log_prob(batch_acts)
+            alpha, beta = self.actor(batch_obs)
+            dist = torch.distributions.Beta(alpha, beta)
+            log_prob = dist.log_prob(batch_acts).sum(axis=-1)
             entropy = dist.entropy()
         else:
             logits = self.actor(batch_obs)
@@ -426,7 +439,7 @@ class PPO:
         critic_sch = LinearLR(self.critic_optim, start_factor=1.0, end_factor=1e-2, total_iters=total_time_steps//timesteps_per_iter)
 
         best_validation_reward = float('-inf')
-        self.validate(log_results=False)
+        # self.validate(log_results=False)
         bc_loss = 0.0
         # Training Loop
         while time_steps_so_far < total_time_steps:
@@ -457,6 +470,7 @@ class PPO:
             bc_lambda1 = 0.95
             current_max_advantage = max(0.0, advantages.max().item())
             bc_weight = bc_lambda0 * (bc_lambda1 ** iterations_so_far) * current_max_advantage
+            bc_warmup_timesteps = 10000
 
             total_samples = advantages.size(0)
             assert (total_samples > self.batch_size)
@@ -488,8 +502,8 @@ class PPO:
                     mb_adv = advantages[batch_idx]
                     mb_targets = targets[batch_idx]
 
-                    if self.use_behavior_cloning:
-                        expert_acts = get_ga_actions(self.ga_policy, mb_obs, self.action_dim)
+                    if self.use_behavior_cloning and time_steps_so_far > bc_warmup_timesteps:
+                        expert_acts = get_ga_actions(self.ga_policy, mb_obs, self.action_dim, self.action_space_type)
                         _, ga_log_probs, _ = self.evaluate(mb_obs, expert_acts)
                         bc_loss = -ga_log_probs.mean() * bc_weight
 

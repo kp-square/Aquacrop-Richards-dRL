@@ -28,45 +28,51 @@ def objective(trial, args, envs):
     # Define the search space for the hyperparameters we want to tune.
     # Optuna will suggest a value for each hyperparameter in each trial.
     suggested_hyperparameters = {
-        'gamma': trial.suggest_float('gamma', 0.9, 1.0, log=True),
-        'n_updates_per_iteration': trial.suggest_int('n_updates_per_iteration', 5, 20),
+        'gamma': trial.suggest_categorical('gamma', [0.90, 0.95, 0.98, 0.99, 0.995, 0.999]),
+        'update_epochs': trial.suggest_int('update_epochs', 4, 20, step=2),
         'lr': trial.suggest_float('lr', 1e-5, 1e-3, log=True),
-        'clip': trial.suggest_float('clip', 0.1, 0.4),
-        'lamda': trial.suggest_float('lamda', 0.9, 1.0),
-        'ent_coef': trial.suggest_float('ent_coef', 1e-8, 1e-1, log=True),
+        'clip': trial.suggest_float('clip', 0.1, 0.4, step=0.05),
+        'lamda': trial.suggest_float('lamda', 0.90, 1.0, step=0.01),
+        'batch_size': trial.suggest_categorical('batch_size', [32, 64, 128, 256]),
+        'ent_coef': trial.suggest_categorical('ent_coef', [0.0, 1e-5, 1e-4, 1e-3, 0.01, 0.05]),
     }
 
     base_hyperparameters = {
-        'train_time_steps': 50_000,
-        'train_envs_per_batch': 16,
-        'val_envs_n': 4,
-        'episodes_per_batch': 16,
-        'max_time_steps_per_episode': 30,
+        'train_time_steps': args.train_time_steps,
+        'train_envs_per_batch': args.train_envs_per_batch,
+        'val_envs_n': 5,
+        'max_time_steps_per_episode': 100,
         'number_of_training_years': 16,
-        'total_years': 20,
-        'gamma': 0.99,
-        'n_updates_per_iteration': 10,
-        'batch_size': 4,
-        'lr': 1.0e-04,
-        'clip': 0.23,
-        'lamda': 0.98,
-        'ent_coef': 4.50e-04,
+        'total_years': 21,
+        'gamma': args.gamma,
+        'update_epochs': args.update_epochs,
+        'batch_size': args.batch_size,
+        'lr': args.learning_rate,
+        'clip': args.clip,
+        'lamda': args.gae_lambda,
+        'ent_coef': args.ent_coef,
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel,
+        'days_to_irr': args.days_to_irr,
+        'finetune': args.finetune,
         'log_results': args.log_results
     }
 
     hyperparameters = {**base_hyperparameters, **suggested_hyperparameters}
 
-    final_mean_reward = train(train_envs=envs, val_envs=[], hyperparameters=hyperparameters, actor_model=args.actor_model,
-                              critic_model=args.critic_model)
+    try:
+        final_mean_reward = train(train_envs=envs, hyperparameters=hyperparameters,
+                                  actor_model=args.actor_model,
+                                  critic_model=args.critic_model, eval_on_base_policy=False, trial=trial)
+    except:
+        raise optuna.exceptions.TrialPruned()
 
     return final_mean_reward
 
 
 def optimize(args):
-    pruner = optuna.pruners.MedianPruner()
+    pruner = optuna.pruners.MedianPruner(n_startup_trials=5, n_warmup_steps=20_000, n_min_trials=5)
     study = optuna.create_study(direction="maximize", pruner=pruner)
     use_richards = args.use_richards
     action_set = args.action_set
@@ -98,7 +104,7 @@ def optimize(args):
     for key, value in best_trial.params.items():
         print(f"    {key}: {value}")
 
-def train(train_envs, hyperparameters, actor_model, critic_model, eval_on_base_policy):
+def train(train_envs, hyperparameters, actor_model, critic_model, eval_on_base_policy, trial):
     print(f"Training", flush=True)
     action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
     if action_space_type == 'Discrete':
@@ -125,7 +131,7 @@ def train(train_envs, hyperparameters, actor_model, critic_model, eval_on_base_p
         mean_reward, max_reward, irr_results = model.evaluate_on_base_policy(use_test_envs=False)
         print(f'Mean reward: {mean_reward:.2f}\nMax reward: {max_reward:.2f}')
     else:
-        mean_reward = model.learn(total_time_steps=train_time_steps)
+        mean_reward = model.learn(total_time_steps=train_time_steps, trial=trial)
     return mean_reward
 
 
@@ -158,23 +164,24 @@ def get_ga_policy(policy_path):
 def main(args):
     hyperparameters = {
         'train_time_steps': args.train_time_steps,
-        'train_envs_per_batch': 16,
+        'train_envs_per_batch': args.train_envs_per_batch,
         'val_envs_n': 5,
         'max_time_steps_per_episode': 100,
         'number_of_training_years': 16,
         'total_years': 21,
         'gamma': args.gamma,
-        'n_updates_per_iteration': 15,
+        'update_epochs': args.update_epochs,
         'batch_size': args.batch_size,
-        'lr': 1.0e-04,
-        'clip': 0.2,
-        'lamda': 0.98,
-        'ent_coef': 0.05,
+        'lr': args.learning_rate,
+        'clip': args.clip,
+        'lamda': args.gae_lambda,
+        'ent_coef': args.ent_coef,
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel,
         'days_to_irr': args.days_to_irr,
         'finetune': args.finetune,
+        'log_results': args.log_results
     }
 
     use_richards = args.use_richards
@@ -222,17 +229,23 @@ if __name__ == '__main__':
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
-    parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--year", type=int, required=False, default=0)
-    parser.add_argument("--train_time_steps", type=int, required=False, default=10_000)
+    parser.add_argument("--train_time_steps", type=int, required=False, default=50_000)
     parser.add_argument("--batch_size", type=int, required=False, default=64)
     parser.add_argument("--days_to_irr", type=int, required=False, default=7)
     parser.add_argument("--gamma", type=float, required=False, default=0.99)
+    parser.add_argument("--gae_lambda", type=float, required=False, default=0.98)
     parser.add_argument("--finetune", type=str_to_bool, required=False, default=False)
-    parser.add_argument("--ga_policy_path", type=str, required=False, default='83_d7_de_best_policy.json')
+    parser.add_argument("--ga_policy_path", type=str, required=False, default='')
+    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=32)
+    parser.add_argument("--update_epochs", type=int, required=False, default=15)
+    parser.add_argument("--ent_coef", type=int, required=False, default=0.05)
+    parser.add_argument("--clip", type=int, required=False, default=0.2)
+    parser.add_argument("--learning_rate", type=int, required=False, default=4.5e-4)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

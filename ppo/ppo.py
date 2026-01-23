@@ -9,7 +9,7 @@ from concurrent.futures import ProcessPoolExecutor
 from torch.optim.lr_scheduler import LinearLR
 from multiprocessing import get_context
 from datetime import datetime, timedelta
-import json
+import json, optuna
 ctx = get_context('spawn')
 
 def get_action(actor, obs, deterministic=False, action_space_type='Box'):
@@ -428,7 +428,7 @@ class PPO:
         self.actor.train()
         self.critic.train()
 
-    def learn(self, total_time_steps):
+    def learn(self, total_time_steps, trial=None):
         print(f"Learning... Running {self.max_time_steps_per_episode} time steps per episode, ", end='')
         print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
         all_rewards = []
@@ -439,7 +439,8 @@ class PPO:
         critic_sch = LinearLR(self.critic_optim, start_factor=1.0, end_factor=1e-2, total_iters=total_time_steps//timesteps_per_iter)
 
         best_validation_reward = float('-inf')
-        # self.validate(log_results=False)
+        if self.log_results:
+            self.validate(log_results=False)
         bc_loss = 0.0
         # Training Loop
         while time_steps_so_far < total_time_steps:
@@ -552,7 +553,6 @@ class PPO:
 
                 self.logger['actor_losses'].append(actor_losses)
                 self.logger['critic_losses'].append(critic_losses)
-
             if self.log_results:
                 self._log_summary()
 
@@ -560,9 +560,10 @@ class PPO:
 
             actor_sch.step()
             critic_sch.step()
-            self.validate(log_results=False)
+            if self.log_results:
+                self.validate(log_results=False)
 
-            if self.logger['validation_reward'] > best_validation_reward:
+            if self.logger['validation_reward'] > best_validation_reward and self.log_results:
                 best_validation_reward = self.logger['validation_reward']
                 torch.save(self.actor.state_dict(), self.actor_model_path)
                 torch.save(self.critic.state_dict(), self.critic_model_path)
@@ -570,15 +571,25 @@ class PPO:
             avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
             all_rewards.append(avg_ep_rewards)
 
-            if not self.log_results:
-                self.logger['batch_rewards'] = []
-                self.logger['batch_lengths'] = []
-                self.logger['actor_losses'] = []
-                self.logger['critic_losses'] = []
+            # OPTUNA PRUNING BLOCK
+            if trial is not None:
+                # Report the reward at the current step/epoch
+                trial.report(avg_ep_rewards, step=time_steps_so_far)
 
-        self.actor.load_state_dict(torch.load(self.actor_model_path))
-        self.validate(log_results=True)
-        return np.mean(all_rewards)
+                # Check if the trial should be killed
+                if trial.should_prune():
+                    raise optuna.exceptions.TrialPruned()
+
+            self.logger['batch_rewards'] = []
+            self.logger['batch_lengths'] = []
+            self.logger['actor_losses'] = []
+            self.logger['critic_losses'] = []
+
+        if self.log_results:
+            self.actor.load_state_dict(torch.load(self.actor_model_path))
+            self.validate(log_results=True)
+
+        return np.mean(all_rewards[-5:])
 
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1
@@ -646,9 +657,3 @@ class PPO:
         print(f"Iteration took: {delta_t} secs", file=log_file, flush=True)
         print(f"------------------------------------------------------", file=log_file, flush=True)
         print(file=log_file, flush=True)
-
-        # Reset batch-specific logging data
-        self.logger['batch_lengths'] = []
-        self.logger['batch_rewards'] = []
-        self.logger['actor_losses'] = []
-        self.logger['critic_losses'] = []

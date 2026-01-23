@@ -205,7 +205,7 @@ class GA_DE:
         self.strategy = 'best1bin'  # DE strategy
         self.mutation = (0.5, 1.0)  # Mutation factor F (dithering range)
         self.recombination = 0.7  # Crossover probability CR
-        self.popsize = 15  # Population size multiplier
+        self.popsize = 2  # Population size multiplier
         self.maxiter = 5  # Maximum iterations
         self.tol = 1e-6  # Tolerance for convergence
         self.atol = 1e-6  # Absolute tolerance
@@ -368,9 +368,12 @@ class GA_DE:
                 ]
 
                 try:
-                    with ProcessPoolExecutor(mp_context=ctx,
-                                             max_workers=min(num_solutions, len(self.train_envs))) as executor:
-                        _fitness_values = list(executor.map(evaluate_policy_all_years, params))
+                    if self.parallel:
+                        with ProcessPoolExecutor(mp_context=ctx,
+                                                 max_workers=min(num_solutions, len(self.train_envs))) as executor:
+                            _fitness_values = list(executor.map(evaluate_policy_all_years, params))
+                    else:
+                        _fitness_values = [evaluate_policy_all_years(p) for p in params]
                     fitness_values.extend(_fitness_values)
                 except KeyboardInterrupt:
                     print("Caught KeyboardInterrupt, shutting down workers...")
@@ -568,13 +571,13 @@ class GA_DE:
             True to stop optimization, False to continue
         """
         self.generation += 1
-        current_reward = -self._objective_function_sequential(xk)
+        #current_reward = -self._objective_function_sequential(xk)
 
         self.logger['iterations_so_far'] = self.generation
         self.logger['generation_rewards'].append({
             'generation': self.generation,
             'best': self.best_reward,
-            'current': current_reward,
+            #'current': current_reward,
             'convergence': convergence
         })
 
@@ -585,8 +588,8 @@ class GA_DE:
             self._log_summary(self.generation, self.best_reward, convergence)
 
         # Periodic validation
-        if self.generation % self.validate_step == 0:
-            self.validate(log_results=False)
+        # if self.generation % self.validate_step == 0:
+        #     self.validate(log_results=False)
 
         return False  # Continue optimization
 
@@ -636,7 +639,7 @@ class GA_DE:
             init=self.init,
             workers=1,
             updating='immediate',
-            vectorized=self.parallel
+            vectorized=True
         )
 
         # Final results

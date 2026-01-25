@@ -372,6 +372,7 @@ class GA_DE:
                         with ProcessPoolExecutor(mp_context=ctx,
                                                  max_workers=min(num_solutions, len(self.train_envs))) as executor:
                             _fitness_values = list(executor.map(evaluate_policy_all_years, params))
+
                     else:
                         _fitness_values = [evaluate_policy_all_years(p) for p in params]
                     fitness_values.extend(_fitness_values)
@@ -380,11 +381,11 @@ class GA_DE:
                     raise
 
         # Update best policy tracking
-        for i, (solution, fitness) in enumerate(zip(policies, fitness_values)):
+        for i, fitness in enumerate(fitness_values):
             avg_reward = -fitness
             if avg_reward > self.best_reward:
                 self.best_reward = avg_reward
-                self.best_policy = np.array(solution).copy()
+                self.best_policy = policies[:, i].flatten().copy()
 
         return fitness_values
 

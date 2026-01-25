@@ -205,7 +205,7 @@ class GA_DE:
         self.strategy = 'best1bin'  # DE strategy
         self.mutation = (0.5, 1.0)  # Mutation factor F (dithering range)
         self.recombination = 0.7  # Crossover probability CR
-        self.popsize = 2  # Population size multiplier
+        self.popsize = 4  # Population size multiplier
         self.maxiter = 5  # Maximum iterations
         self.tol = 1e-6  # Tolerance for convergence
         self.atol = 1e-6  # Absolute tolerance

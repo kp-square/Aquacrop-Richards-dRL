@@ -332,7 +332,7 @@ class AquaCropEnv(gym.Env):
         soil_copy = copy.deepcopy(self.soil)
         crop_params = get_crop_params(self.crop_type)
         self.crop = Crop(self.crop_type, planting_date=f'{self.month}/{self.day}', **crop_params)
-        init_wc_value = self.soil.profile.th_fc
+        init_wc_value = copy.deepcopy(self.soil.profile.th_fc)
 
         if self.random_init:
             init_wc_value *= (self.np_random.integers(70, 100)/100)

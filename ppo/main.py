@@ -1,5 +1,5 @@
-from ppo import PPO
-from network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
+from .ppo import PPO
+from .network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -31,6 +31,7 @@ def objective(trial, args, envs):
         'gamma': trial.suggest_categorical('gamma', [0.90, 0.95, 0.98, 0.99, 0.995, 0.999]),
         'update_epochs': trial.suggest_int('update_epochs', 4, 20, step=2),
         'lr': trial.suggest_float('lr', 1e-5, 1e-3, log=True),
+        'critic_lr': trial.suggest_float('critic_lr', 1e-5, 1e-2, log=True),
         'clip': trial.suggest_float('clip', 0.1, 0.4, step=0.05),
         'lamda': trial.suggest_float('lamda', 0.90, 1.0, step=0.01),
         'batch_size': trial.suggest_categorical('batch_size', [32, 64, 128, 256]),
@@ -47,7 +48,8 @@ def objective(trial, args, envs):
         'gamma': args.gamma,
         'update_epochs': args.update_epochs,
         'batch_size': args.batch_size,
-        'lr': args.learning_rate,
+        'lr': args.actor_lr,
+        'critic_lr': args.critic_lr,
         'clip': args.clip,
         'lamda': args.gae_lambda,
         'ent_coef': args.ent_coef,
@@ -65,7 +67,7 @@ def objective(trial, args, envs):
         final_mean_reward = train(train_envs=envs, hyperparameters=hyperparameters,
                                   actor_model=args.actor_model,
                                   critic_model=args.critic_model, eval_on_base_policy=False, trial=trial)
-    except:
+    except optuna.exceptions.TrialPruned:
         raise optuna.exceptions.TrialPruned()
 
     return final_mean_reward
@@ -88,7 +90,7 @@ def optimize(args):
     config['action_set'] = action_set
 
     envs = []
-    for i in range(16):
+    for i in range(args.train_envs_per_batch):
         envs.append(AquaCropEnv(config))
 
     study.optimize(lambda trial: objective(trial, args, envs), n_trials=args.n_trials)
@@ -172,7 +174,8 @@ def main(args):
         'gamma': args.gamma,
         'update_epochs': args.update_epochs,
         'batch_size': args.batch_size,
-        'lr': args.learning_rate,
+        'lr': args.actor_lr,
+        'critic_lr': args.critic_lr,
         'clip': args.clip,
         'lamda': args.gae_lambda,
         'ent_coef': args.ent_coef,
@@ -208,7 +211,7 @@ def main(args):
 
     print("Creating AquaCrop environment...")
     train_envs = []
-    for i in range(hyperparameters['total_years']):
+    for i in range(hyperparameters['train_envs_per_batch']):
         train_envs.append(AquaCropEnv(config))
 
     # Train or test, depending on the mode specified
@@ -243,9 +246,10 @@ if __name__ == '__main__':
     parser.add_argument("--ga_policy_path", type=str, required=False, default='')
     parser.add_argument("--train_envs_per_batch", type=int, required=False, default=32)
     parser.add_argument("--update_epochs", type=int, required=False, default=15)
-    parser.add_argument("--ent_coef", type=int, required=False, default=0.05)
-    parser.add_argument("--clip", type=int, required=False, default=0.2)
-    parser.add_argument("--learning_rate", type=int, required=False, default=4.5e-4)
+    parser.add_argument("--ent_coef", type=float, required=False, default=0.05)
+    parser.add_argument("--clip", type=float, required=False, default=0.2)
+    parser.add_argument("--actor_lr", type=float, required=False, default=4.5e-4)
+    parser.add_argument("--critic_lr", type=float, required=False, default=1.0e-3)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

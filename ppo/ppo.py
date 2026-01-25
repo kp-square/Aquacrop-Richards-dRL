@@ -204,10 +204,10 @@ class PPO:
 
         if not self.finetune:
             self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
-            self.critic_optim = Adam(self.critic.parameters(), lr=1e-3)
+            self.critic_optim = Adam(self.critic.parameters(), lr=self.critic_lr)
         else:
-            self.actor_optim = Adam(self.actor.parameters(), lr=1e-5)
-            self.critic_optim = Adam(self.critic.parameters(), lr=1e-5)
+            self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
+            self.critic_optim = Adam(self.critic.parameters(), lr=self.critic_lr)
             self.ent_coef = 0.01
             self.clip = 0.1
 
@@ -596,6 +596,7 @@ class PPO:
         self.max_time_steps_per_episode = 100
         self.n_updates_per_iteration = 10
         self.lr = 0.005
+        self.critic_lr = 1e-3
         self.gamma = 0.95
         self.clip = 0.2
 

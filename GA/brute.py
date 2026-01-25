@@ -18,8 +18,8 @@ import time
 
 # --- CONFIGURATION ---
 ctx = get_context('spawn')
-TOTAL_EVENTS = 22
-MAX_ONES = 9  # Note: You changed this from 8 to 4 in your code.
+TOTAL_EVENTS = 21
+MAX_ONES = 21  # Note: You changed this from 8 to 4 in your code.
 # With 4, total combs = 10,903. With 8, total combs = 880,970.
 
 # Set workers to CPU count for maximum speed

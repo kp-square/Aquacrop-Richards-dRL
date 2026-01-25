@@ -62,12 +62,6 @@ def main(args):
         'number_of_training_years': 16,
         'total_years': 21,
         'gamma': 0.99,
-        'n_updates_per_iteration': 15,
-        'batch_size': 64,
-        'lr': 1.0e-04,
-        'clip': 0.2,
-        'lamda': 0.98,
-        'ent_coef': 0.05,
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel,
@@ -119,7 +113,7 @@ if __name__ == '__main__':
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--year", type=int, required=False, default=0)
     parser.add_argument("--days_to_irr", type=int, required=False, default=7)
-    parser.add_argument("--train_time_steps", type=int, required=False, default=1000)
+    parser.add_argument("--train_time_steps", type=int, required=False, default=120)
     parser.add_argument("--envs_per_batch", type=int, required=False, default=32)
     args = parser.parse_args()
     if not args.optimize:

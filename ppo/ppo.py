@@ -22,8 +22,9 @@ def get_action(actor, obs, deterministic=False, action_space_type='Box'):
 
         dist = torch.distributions.Beta(alpha, beta)
         action = dist.sample()
+        action = torch.clamp(action, 1e-6, 1 - 1e-6)  # Avoid boundary values
         log_prob = dist.log_prob(action).sum(axis=-1)
-        entropy = dist.entropy()
+        entropy = dist.entropy().sum(axis=-1)
 
     else:
         logits = actor(obs)
@@ -327,8 +328,9 @@ class PPO:
         if self.action_space_type == 'Box':
             alpha, beta = self.actor(batch_obs)
             dist = torch.distributions.Beta(alpha, beta)
-            log_prob = dist.log_prob(batch_acts).sum(axis=-1)
-            entropy = dist.entropy()
+            batch_acts_clamped = torch.clamp(batch_acts, 1e-6, 1 - 1e-6)  # Avoid boundary values
+            log_prob = dist.log_prob(batch_acts_clamped).sum(axis=-1)
+            entropy = dist.entropy().sum(axis=-1)
         else:
             logits = self.actor(batch_obs)
             dist = torch.distributions.Categorical(logits=logits)

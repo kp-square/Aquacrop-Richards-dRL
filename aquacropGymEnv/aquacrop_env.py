@@ -254,7 +254,7 @@ class AquaCropEnv(gym.Env):
             self.action_space = spaces.Box(low=-1., high=1., shape=(4,), dtype=np.float32)
 
         elif self.action_set == 'depth':
-            self.action_space = spaces.Box(low=-5., high=self.max_irr + 5., shape=(1,), dtype=np.float32)
+            self.action_space = spaces.Box(low=0., high=1., shape=(1,), dtype=np.float32)
 
         elif self.action_set == 'depth_discreet':
             self.action_depths = [0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25]

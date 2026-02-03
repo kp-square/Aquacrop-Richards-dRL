@@ -14,18 +14,15 @@ ctx = get_context('spawn')
 
 def get_action(actor, obs, deterministic=False, action_space_type='Box'):
     if action_space_type == 'Box':
-        alpha, beta = actor(obs)
+        mean, std = actor(obs)
 
         if deterministic:
-            action = alpha / (alpha + beta)
-            return action.detach().numpy(), 1.0, 0.0
+            return mean.detach().numpy(), 1.0, 0.0
 
-        dist = torch.distributions.Beta(alpha, beta)
+        dist = torch.distributions.Normal(mean, std)
         action = dist.sample()
-        action = torch.clamp(action, 1e-6, 1 - 1e-6)  # Avoid boundary values
         log_prob = dist.log_prob(action).sum(axis=-1)
         entropy = dist.entropy().sum(axis=-1)
-
     else:
         logits = actor(obs)
 
@@ -312,24 +309,14 @@ class PPO:
 
         return torch.tensor(batch_advantages, dtype=torch.float), torch.tensor(targets, dtype=torch.float)
 
-    def get_action(self, obs):
-        mean = self.actor(obs)
-        dist = MultivariateNormal(mean, self.covariance_matrix)
-        action = dist.sample()
-        log_prob = dist.log_prob(action)
-
-        if self.deterministic:
-            return mean.detach().numpy(), 1.0
-        return action.detach().numpy(), log_prob.detach()
 
     def evaluate(self, batch_obs, batch_acts):
         critic_values = self.critic(batch_obs).squeeze()
 
         if self.action_space_type == 'Box':
-            alpha, beta = self.actor(batch_obs)
-            dist = torch.distributions.Beta(alpha, beta)
-            batch_acts_clamped = torch.clamp(batch_acts, 1e-6, 1 - 1e-6)  # Avoid boundary values
-            log_prob = dist.log_prob(batch_acts_clamped).sum(axis=-1)
+            mean, std = self.actor(batch_obs)
+            dist = torch.distributions.Normal(mean, std)
+            log_prob = dist.log_prob(batch_acts).sum(axis=-1)
             entropy = dist.entropy().sum(axis=-1)
         else:
             logits = self.actor(batch_obs)

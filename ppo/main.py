@@ -106,7 +106,7 @@ def optimize(args):
     for key, value in best_trial.params.items():
         print(f"    {key}: {value}")
 
-def train(train_envs, hyperparameters, actor_model, critic_model, eval_on_base_policy, trial):
+def train(train_envs, hyperparameters, actor_model, critic_model, eval_on_base_policy, trial=None):
     print(f"Training", flush=True)
     action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
     if action_space_type == 'Discrete':
@@ -121,6 +121,7 @@ def train(train_envs, hyperparameters, actor_model, critic_model, eval_on_base_p
         model.actor.load_state_dict(torch.load(actor_model))
         model.critic.load_state_dict(torch.load(critic_model))
         print("Models loaded successfully.", flush=True)
+        hyperparameters['finetune'] = True
 
     elif actor_model != '' or critic_model != '':
         print('Error: either specify both models or none at all!')
@@ -232,7 +233,7 @@ if __name__ == '__main__':
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
-    parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=True)
+    parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)

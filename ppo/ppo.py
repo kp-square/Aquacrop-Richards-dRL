@@ -202,19 +202,9 @@ class PPO:
         self.actor = policy_class(self.obs_dim, self.action_dim)  # predicts action probability
         self.critic = critic_class(self.obs_dim, 1)  # evaluates the action
 
-        if not self.finetune:
-            self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
-            self.critic_optim = Adam(self.critic.parameters(), lr=self.critic_lr)
-        else:
-            self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
-            self.critic_optim = Adam(self.critic.parameters(), lr=self.critic_lr)
-            self.ent_coef = 0.01
-            self.clip = 0.1
-
         self.cov_var = torch.full(size=(self.action_dim,), fill_value=0.5)
         self.covariance_matrix = torch.diag(self.cov_var)
         self.counter = 0
-
 
         self.logger = {
             'delta_t': time.time_ns(),
@@ -435,6 +425,10 @@ class PPO:
         time_steps_so_far = 0
         iterations_so_far = 0
         timesteps_per_iter = (168//self.days_to_irr) * len(self.train_envs)
+
+        self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
+        self.critic_optim = Adam(self.critic.parameters(), lr=self.critic_lr)
+        
         actor_sch = LinearLR(self.actor_optim, start_factor=1.0, end_factor=1e-2, total_iters=total_time_steps//timesteps_per_iter)
         critic_sch = LinearLR(self.critic_optim, start_factor=1.0, end_factor=1e-2, total_iters=total_time_steps//timesteps_per_iter)
 
@@ -560,7 +554,7 @@ class PPO:
 
             actor_sch.step()
             critic_sch.step()
-            if self.log_results:
+            if self.log_results and iterations_so_far % 20 == 0:
                 self.validate(log_results=False)
 
             if self.logger['validation_reward'] > best_validation_reward and self.log_results:

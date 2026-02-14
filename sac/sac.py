@@ -283,7 +283,8 @@ class SAC:
         alpha_loss = None
         if self.auto_entropy_tuning:
             if self.discrete:
-                alpha_loss = -(self.log_alpha.exp() * (entropy + self.target_entropy).detach()).mean()
+                # Increase alpha when policy entropy is below target, decrease when above.
+                alpha_loss = -(self.log_alpha.exp() * (self.target_entropy - entropy).detach()).mean()
             else:
                 alpha_loss = -(self.log_alpha.exp() * (log_prob_new + self.target_entropy).detach()).mean()
 
@@ -442,10 +443,7 @@ class SAC:
         self.max_time_steps_per_episode = 100
 
         for param, val in hyperparameters.items():
-            if isinstance(val, str):
-                exec(f'self.{param} = "{val}"')
-            else:
-                exec(f'self.{param} = {val}')
+            setattr(self, param, val)
 
         if self.seed is not None:
             assert type(self.seed) is int

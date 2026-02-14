@@ -195,7 +195,8 @@ def main(args):
     config['use_richards'] = use_richards
     config['action_set'] = action_set
     config['days_to_irr'] = args.days_to_irr
-    config['normalize_reward'] = True
+    config['normalize_reward'] = args.normalize_reward
+    config['use_intermediate_reward'] = args.use_intermediate_reward
 
     print("Creating AquaCrop environment...")
     train_envs = []
@@ -236,6 +237,8 @@ if __name__ == '__main__':
     parser.add_argument("--actor_lr", type=float, required=False, default=3e-4)
     parser.add_argument("--critic_lr", type=float, required=False, default=3e-4)
     parser.add_argument("--alpha", type=float, required=False, default=0.2)
+    parser.add_argument("--normalize_reward", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--use_intermediate_reward", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     args = parser.parse_args()
 
     if not args.optimize:

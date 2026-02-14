@@ -1,7 +1,7 @@
 import types
 
-from dqn import DQN
-from network import QNetwork
+from .dqn import DQN
+from .network import QNetwork
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config

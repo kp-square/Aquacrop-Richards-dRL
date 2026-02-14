@@ -174,7 +174,8 @@ def main(args):
         'parallel': args.parallel,
         'days_to_irr': args.days_to_irr,
         'finetune': args.finetune,
-        'log_results': args.log_results
+        'log_results': args.log_results,
+        'alpha':args.alpha
     }
 
     use_richards = args.use_richards
@@ -194,6 +195,7 @@ def main(args):
     config['use_richards'] = use_richards
     config['action_set'] = action_set
     config['days_to_irr'] = args.days_to_irr
+    config['normalize_reward'] = True
 
     print("Creating AquaCrop environment...")
     train_envs = []
@@ -230,9 +232,10 @@ if __name__ == '__main__':
     parser.add_argument("--tau", type=float, required=False, default=0.005)
     parser.add_argument("--finetune", type=str_to_bool, required=False, default=False)
     parser.add_argument("--train_envs_per_batch", type=int, required=False, default=16)
-    parser.add_argument("--auto_entropy_tuning", type=str_to_bool, required=False, default=True)
+    parser.add_argument("--auto_entropy_tuning", type=str_to_bool, required=False, default=False)
     parser.add_argument("--actor_lr", type=float, required=False, default=3e-4)
     parser.add_argument("--critic_lr", type=float, required=False, default=3e-4)
+    parser.add_argument("--alpha", type=float, required=False, default=0.2)
     args = parser.parse_args()
 
     if not args.optimize:

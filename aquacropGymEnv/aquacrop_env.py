@@ -619,7 +619,7 @@ class AquaCropEnv(gym.Env):
             reward = step_reward if self.use_intermediate_reward else 0.0
 
         if self.normalize_reward:
-            reward = reward/20
+            reward = reward/100
 
         return state, reward, terminated, truncated, dict()
 

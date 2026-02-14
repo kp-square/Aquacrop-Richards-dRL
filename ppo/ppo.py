@@ -20,7 +20,7 @@ def get_action(actor, obs, deterministic=False, action_space_type='Box'):
             return mean.detach().numpy(), 1.0, 0.0
 
         dist = torch.distributions.Normal(mean, std)
-        action = dist.sample()
+        action = dist.rsample()
         log_prob = dist.log_prob(action).sum(axis=-1)
         entropy = dist.entropy().sum(axis=-1)
     else:
@@ -162,7 +162,7 @@ class PPO:
         self.lamda = 0.98
         self.ent_coef = 0.01
         self.max_grad_norm = 0.5
-        self.target_kl = 0.02
+        self.target_kl = None
         self.number_of_training_years = 16
         self.val_envs_n = 4
         self.total_years = 20
@@ -212,6 +212,7 @@ class PPO:
             'batch_returns': [],
             'actor_losses': [],
             'critic_losses': [],
+            'entropies': [],
             'validation_reward': 0.0,
         }
 
@@ -324,7 +325,7 @@ class PPO:
             log_prob = dist.log_prob(batch_acts)
             entropy = dist.entropy()
 
-        return critic_values, log_prob, entropy
+        return critic_values, log_prob, entropy, dist
 
     def evaluate_on_base_policy(self, use_test_envs):
         if use_test_envs:
@@ -424,7 +425,8 @@ class PPO:
         best_validation_reward = float('-inf')
         if self.log_results:
             self.validate(log_results=False)
-        bc_loss = 0.0
+        
+        bc_loss = torch.tensor(0.0)
         # Training Loop
         while time_steps_so_far < total_time_steps:
             self.actor.eval()
@@ -460,10 +462,11 @@ class PPO:
             assert (total_samples > self.batch_size)
             indices = np.arange(total_samples)
 
-            for _ in range(self.n_updates_per_iteration):
+            for _ in range(self.update_epochs):
                 actor_losses = []
                 critic_losses = []
                 approx_kls = []
+                entropy_vals = []
 
                 np.random.shuffle(indices)
 
@@ -487,11 +490,15 @@ class PPO:
                     mb_targets = targets[batch_idx]
 
                     if self.use_behavior_cloning and time_steps_so_far > bc_warmup_timesteps:
+                        #if time_steps_so_far % 2 == 0:
                         expert_acts = get_ga_actions(self.ga_policy, mb_obs, self.action_dim, self.action_space_type)
-                        _, ga_log_probs, _ = self.evaluate(mb_obs, expert_acts)
-                        bc_loss = -ga_log_probs.mean() * bc_weight
+                        _, ga_log_probs, _, dist = self.evaluate(mb_obs, expert_acts)
+                        logits = dist.logits
+                        criterion = torch.nn.CrossEntropyLoss(label_smoothing=0.30)
+                        bc_loss = criterion(logits, expert_acts.long()) * bc_weight
+                
 
-                    critic_values, curr_log_probs, entropy = self.evaluate(mb_obs, mb_acts)
+                    critic_values, curr_log_probs, entropy, _ = self.evaluate(mb_obs, mb_acts)
                     log_ratios = curr_log_probs - mb_log_probs
                     ratios = torch.exp(log_ratios)
 
@@ -506,10 +513,12 @@ class PPO:
                     actor_loss_2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * mb_adv
                     L_clipped = -torch.min(actor_loss_1, actor_loss_2).mean()
                     entropy_loss = entropy.mean()
+                    entropy_vals.append(entropy_loss.item())
 
                     # if behavior cloning is being used bc_loss is non-zero else it's zero
+                    bc_loss = torch.clamp(bc_loss, min=0.0, max=0.1)
                     actor_loss = L_clipped + bc_loss - self.ent_coef * entropy_loss
-
+                    
                     # --- CRITIC LOSS ---
                     critic_loss = torch.nn.MSELoss()(critic_values.squeeze(), mb_targets)
 
@@ -530,12 +539,13 @@ class PPO:
 
                 # 4. KL CHECK (At end of Epoch)
                 # Check mean KL of the entire epoch we just finished
-                if np.mean(approx_kls[-len(valid_indices) // self.batch_size:]) > self.target_kl:
+                if self.target_kl and np.mean(approx_kls[-len(valid_indices) // self.batch_size:]) > self.target_kl:
                     print(f"Early stopping at epoch {epoch} due to KL")
                     break
 
                 self.logger['actor_losses'].append(actor_losses)
                 self.logger['critic_losses'].append(critic_losses)
+                self.logger['entropies'].append(entropy_vals)
             if self.log_results:
                 self._log_summary()
 
@@ -567,6 +577,7 @@ class PPO:
             self.logger['batch_lengths'] = []
             self.logger['actor_losses'] = []
             self.logger['critic_losses'] = []
+            self.logger['entropies'] = []
 
         if self.log_results:
             self.actor.load_state_dict(torch.load(self.actor_model_path))
@@ -577,7 +588,7 @@ class PPO:
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1
         self.max_time_steps_per_episode = 100
-        self.n_updates_per_iteration = 10
+        self.update_epochs = 10
         self.lr = 0.005
         self.critic_lr = 1e-3
         self.gamma = 0.95
@@ -619,12 +630,14 @@ class PPO:
         avg_actor_loss = np.mean([np.mean(losses) for losses in self.logger['actor_losses']])
         avg_critic_loss = np.mean([np.mean(losses) for losses in self.logger['critic_losses']])
         avg_validation_reward = self.logger['validation_reward']
+        avg_entropy = np.mean([np.mean(entropy) for entropy in self.logger['entropies']])
 
         # Round decimal places for more aesthetic logging messages
         avg_ep_lens = str(round(avg_ep_lens, 2))
         avg_ep_rewards = str(round(avg_ep_rewards, 2))
         avg_actor_loss = str(round(avg_actor_loss, 5))
         avg_critic_loss = str(round(avg_critic_loss, 5))
+        avg_entropy = str(round(avg_entropy, 4))
 
         log_file = open(f"{self.seed}_d{self.days_to_irr}_{self.model_type}_training_log.txt", "a")
 
@@ -637,6 +650,7 @@ class PPO:
         print(f"Maximum Episodic Return: {max_reward}", file=log_file, flush=True)
         print(f"Average Actor Loss: {avg_actor_loss}", file=log_file, flush=True)
         print(f"Average Critic Loss: {avg_critic_loss}", file=log_file, flush=True)
+        print(f"Entropy: {avg_entropy}", file=log_file, flush=True)
         print(f"Time steps So Far: {t_so_far}", file=log_file, flush=True)
         print(f"Iteration took: {delta_t} secs", file=log_file, flush=True)
         print(f"------------------------------------------------------", file=log_file, flush=True)

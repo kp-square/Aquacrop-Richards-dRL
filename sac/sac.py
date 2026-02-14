@@ -1,7 +1,7 @@
 import gymnasium as gym
 import time
 import numpy as np
-from torch.optim import Adam
+from torch.optim import AdamW
 import torch
 import random
 from concurrent.futures import ProcessPoolExecutor
@@ -74,7 +74,7 @@ def validate_results(env, actor, num, seed, use_base_policy=False):
                     action, _ = actor.sample(obs_tensor, deterministic=True)
                     action = action.squeeze(0).numpy()
                 else:
-                    action, _, _, _ = actor.sample(obs_tensor, deterministic=True)
+                    action, _ = actor.sample(obs_tensor, deterministic=True)
                     action = action.item()
         else:
             # Base policy fallback
@@ -127,7 +127,7 @@ class SAC:
         self.gamma = 0.99
         self.lr = 3e-4
         self.critic_lr = 3e-4
-        self.alpha = 0.2  # Entropy coefficient (can be auto-tuned)
+        self.alpha = 0.05  # Entropy coefficient (can be auto-tuned)
         self.auto_entropy_tuning = True
         self.updates_per_step = 1
         self.number_of_training_years = 16
@@ -172,8 +172,8 @@ class SAC:
         self.critic_target.load_state_dict(self.critic.state_dict())
 
         # Optimizers
-        self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
-        self.critic_optim = Adam(self.critic.parameters(), lr=self.critic_lr)
+        self.actor_optim = AdamW(self.actor.parameters(), lr=self.lr, weight_decay=0.01)
+        self.critic_optim = AdamW(self.critic.parameters(), lr=self.critic_lr, weight_decay=0.01)
 
         # Automatic entropy tuning
         if self.auto_entropy_tuning:
@@ -185,7 +185,7 @@ class SAC:
                 self.target_entropy = -self.action_dim
             self.log_alpha = torch.zeros(1, requires_grad=True)
             self.alpha = self.log_alpha.exp().item()
-            self.alpha_optim = Adam([self.log_alpha], lr=self.lr)
+            self.alpha_optim = AdamW([self.log_alpha], lr=self.lr, weight_decay=0.01)
 
         # Replay buffer
         self.replay_buffer = ReplayBuffer(

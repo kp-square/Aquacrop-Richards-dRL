@@ -55,6 +55,7 @@ class DQN:
         self.val_envs_n = 4
         self.total_years = 20
         self.validate_step = 1
+        self.log_results = True
         self.start_epsilon = 1.0
         self.end_epsilon = 0.1
         self.exploration_fraction = 0.5
@@ -62,6 +63,8 @@ class DQN:
         self.seed = 1
         self.start_time_steps = 1000
         self.model_type = 'dqn'
+        self.days_to_irr = 7
+        self.train_time_steps = 300_000
         self._init_hyperparameters(hyperparameters)
 
         self.val_years = self.total_years - self.number_of_training_years
@@ -72,6 +75,10 @@ class DQN:
 
         if self.use_richards:
             self.model_type += '_richards'
+
+        self.model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}.pth'
+        self.log_path = f"{self.seed}_d{self.days_to_irr}_{self.model_type}_training_log.txt"
+        self.eval_results_path = f'{self.seed}_d{self.days_to_irr}_{self.model_type}_test_results.json'
 
         if type(train_envs[0].action_space) is gym.spaces.Box:
             self.action_dim = train_envs[0].action_space.shape[0]
@@ -138,7 +145,7 @@ class DQN:
             if len(episode_rewards) == self.val_envs_n:
                 break
 
-        with open(f'{self.seed}_{self.model_type}_test_results.json', 'w') as f:
+        with open(self.eval_results_path, 'w') as f:
             json.dump(irr_results, f, indent=2)
 
     def run_envs_step(self, actions, cum_rewards, terminated):
@@ -200,25 +207,36 @@ class DQN:
             params.append(
                 (val_envs[i], actions[i], cum_rewards[i], terminated[i], i,
                  self.seed))
-        try:
-            with ProcessPoolExecutor() as executor:
-                # pass self.envs is list of env, without_replacement is list of num
-                for env_updated, obs, act, reward, cum_reward, done in executor.map(
-                        worker_unpacker, params):
-                    updated_envs.append(env_updated)
-                    observations.append(obs)
-                    rewards.append(reward)
-                    new_cum_rewards.append(cum_reward)
-                    acts.append(act)
-                    dones.append(done)
+        if self.parallel:
+            try:
+                with ProcessPoolExecutor() as executor:
+                    # pass self.envs is list of env, without_replacement is list of num
+                    for env_updated, obs, act, reward, cum_reward, done in executor.map(
+                            worker_unpacker, params):
+                        updated_envs.append(env_updated)
+                        observations.append(obs)
+                        rewards.append(reward)
+                        new_cum_rewards.append(cum_reward)
+                        acts.append(act)
+                        dones.append(done)
 
-                val_envs = updated_envs
-                self.train_envs[:self.val_envs_n] = val_envs
+                    val_envs = updated_envs
+                    self.train_envs[:self.val_envs_n] = val_envs
 
-        except KeyboardInterrupt:
-            print("Caught KeyboardInterrupt, shutting down workers...")
-            executor.shutdown(wait=False, cancel_futures=True)
-            raise
+            except KeyboardInterrupt:
+                print("Caught KeyboardInterrupt, shutting down workers...")
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
+        else:
+            for i in range(self.val_envs_n):
+                _, obs, act, reward, cum_reward, done = run_episode_and_get_results(
+                    val_envs[i], actions[i], cum_rewards[i], terminated[i], i, self.seed
+                )
+                observations.append(obs)
+                rewards.append(reward)
+                new_cum_rewards.append(cum_reward)
+                acts.append(act)
+                dones.append(done)
 
         return observations, rewards, new_cum_rewards, acts, dones
 
@@ -302,11 +320,8 @@ class DQN:
                             self.tau * q_params.data + (1.0 - self.tau) * target_params.data
                         )
 
-                if time_steps_so_far % self.save_freq == 0:
-                    if self.use_richards:
-                        torch.save(self.q_network.state_dict(), f'./{self.seed}_richards_dqn.pth')
-                    else:
-                        torch.save(self.q_network.state_dict(), f'./{self.seed}_dqn.pth')
+                if self.log_results and time_steps_so_far % self.save_freq == 0:
+                    torch.save(self.q_network.state_dict(), self.model_path)
 
             time_steps_so_far += len(obs)
 
@@ -321,7 +336,7 @@ class DQN:
         self.save_freq = 10
 
         for param, val in hyperparameters.items():
-            exec('self.' + param + ' = ' + str(val))
+            setattr(self, param, val)
 
         if self.seed is not None:
             assert (type(self.seed) is int)
@@ -345,7 +360,7 @@ class DQN:
         delta_t = str(round(delta_t, 2))
 
         t_so_far = self.logger['time_steps_so_far']
-        i_so_far = self.logger['iterations_so_far']
+        i_so_far = self.counter
         avg_ep_rewards = np.mean(self.logger['episode_rewards'])
         max_reward = np.max(self.logger['episode_rewards'])
         td_val_loss = self.logger['td_loss_val']
@@ -358,10 +373,7 @@ class DQN:
         td_val_loss = str(round(td_val_loss, 5))
         q_values = str(round(q_values, 5))
 
-        if self.use_richards:
-            log_file = open(f"{self.seed}_richards_dqn_training_log.txt", "a")
-        else:
-            log_file = open(f"{self.seed}_dqn_training_log.txt", "a")
+        log_file = open(self.log_path, "a")
 
         # Print logging statements
         print(file=log_file, flush=True)

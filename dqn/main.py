@@ -1,13 +1,9 @@
-import types
-
 from .dqn import DQN
 from .network import QNetwork
 import torch
-import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
 import argparse
-import gymnasium as gym
 
 
 def str_to_bool(value: str) -> bool:
@@ -33,27 +29,33 @@ def train(train_envs, hyperparameters, qnet_model):
     else:
         print(f'Training from scratch.', flush=True)
 
-    model.learn(total_time_steps=300_000)
+    model.learn(total_time_steps=hyperparameters['train_time_steps'])
 
 
 def main(args):
     hyperparameters = {
-        'train_envs_per_batch': 16,
-        'val_envs_n': 5,
-        'start_time_steps': 5000,
-        'target_network_frequency': 1,
-        'number_of_training_years': 16,
-        'total_years': 21,
-        'gamma': 1.0,
-        'train_frequency': 16,
-        'batch_size': 128,
-        'lr': 1.0e-03,
-        'exploration_fraction': 0.5,
-        'end_epsilon': 0.02,
-        'tau': 0.005,
+        'train_time_steps': args.train_time_steps,
+        'train_envs_per_batch': args.train_envs_per_batch,
+        'val_envs_n': args.val_envs_n,
+        'start_time_steps': args.start_time_steps,
+        'target_network_frequency': args.target_network_frequency,
+        'number_of_training_years': args.number_of_training_years,
+        'total_years': args.total_years,
+        'gamma': args.gamma,
+        'train_frequency': args.train_frequency,
+        'batch_size': args.batch_size,
+        'lr': args.lr,
+        'exploration_fraction': args.exploration_fraction,
+        'start_epsilon': args.start_epsilon,
+        'end_epsilon': args.end_epsilon,
+        'tau': args.tau,
+        'save_freq': args.save_freq,
+        'max_grad_norm': args.max_grad_norm,
         'seed': args.seed,
         'use_richards': args.use_richards,
-        'parallel': args.parallel
+        'parallel': args.parallel,
+        'days_to_irr': args.days_to_irr,
+        'log_results': args.log_results,
     }
 
     use_richards = args.use_richards
@@ -72,6 +74,7 @@ def main(args):
     config['gendf'] = weather_df
     config['use_richards'] = use_richards
     config['action_set'] = action_set
+    config['days_to_irr'] = args.days_to_irr
 
     print("Creating AquaCrop environment...")
     train_envs = []
@@ -94,6 +97,25 @@ if __name__ == '__main__':
     parser.add_argument("--seed", type=int, required=False, default=71)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
+    parser.add_argument("--train_time_steps", type=int, required=False, default=300_000)
+    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=16)
+    parser.add_argument("--val_envs_n", type=int, required=False, default=5)
+    parser.add_argument("--number_of_training_years", type=int, required=False, default=16)
+    parser.add_argument("--total_years", type=int, required=False, default=21)
+    parser.add_argument("--batch_size", type=int, required=False, default=128)
+    parser.add_argument("--days_to_irr", type=int, required=False, default=7)
+    parser.add_argument("--start_time_steps", type=int, required=False, default=5000)
+    parser.add_argument("--train_frequency", type=int, required=False, default=16)
+    parser.add_argument("--target_network_frequency", type=int, required=False, default=1)
+    parser.add_argument("--save_freq", type=int, required=False, default=10)
+    parser.add_argument("--gamma", type=float, required=False, default=1.0)
+    parser.add_argument("--start_epsilon", type=float, required=False, default=1.0)
+    parser.add_argument("--end_epsilon", type=float, required=False, default=0.02)
+    parser.add_argument("--exploration_fraction", type=float, required=False, default=0.5)
+    parser.add_argument("--tau", type=float, required=False, default=0.005)
+    parser.add_argument("--lr", type=float, required=False, default=1.0e-03)
+    parser.add_argument("--max_grad_norm", type=float, required=False, default=0.5)
     args = parser.parse_args()
     main(args)

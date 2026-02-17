@@ -11,6 +11,7 @@ from buffer import ReplayBuffer
 from datetime import datetime, timedelta
 import json
 from torch.optim.lr_scheduler import ExponentialLR
+from collections import deque
 ctx = get_context('spawn')
 
 
@@ -261,10 +262,11 @@ class DQN:
 
         dones = [False] * len(obs)
         cum_rewards = [0] * len(obs)
-        traj_states = [[] for _ in range(len(obs))]
-        traj_actions = [[] for _ in range(len(obs))]
-        traj_rewards = [[] for _ in range(len(obs))]
-        traj_dones = [[] for _ in range(len(obs))]
+        state_queue = [deque(maxlen = self.n_step_td+1) for _ in range(len(obs))]
+        action_queue = [deque(maxlen=self.n_step_td) for _ in range(len(obs))]
+        reward_queue = [deque(maxlen=self.n_step_td) for _ in range(len(obs))]
+        dones_queue = [deque(maxlen=self.n_step_td) for _ in range(len(obs))]
+
         # Training Loop
         while time_steps_so_far < total_time_steps:
             self.epsilon = linear_schedule(self.start_epsilon, self.end_epsilon,
@@ -281,34 +283,49 @@ class DQN:
 
             (next_obs, rewards, cum_rewards, acts, next_dones) = self.run_envs_step(actions, cum_rewards, dones)
 
+            log_updates = False
             for i, done in enumerate(next_dones):
                 if done:
                     recent_episode_rewards.append(cum_rewards[i])
                     episode_rewards_since_log.append(cum_rewards[i])
+                    log_updates = True
 
             if len(recent_episode_rewards) > 20:
                 recent_episode_rewards = recent_episode_rewards[-20:]
 
             for i in range(len(next_obs)):
                 if not dones[i]:
-                    if len(traj_states[i]) == 0:
-                        traj_states[i].append(obs[i])
-                    traj_actions[i].append(acts[i])
-                    traj_rewards[i].append(rewards[i])
-                    traj_dones[i].append(next_dones[i])
-                    traj_states[i].append(next_obs[i])
+                    if len(state_queue[i]) == 0:
+                        state_queue[i].append(obs[i])
+                    action_queue[i].append(acts[i])
+                    reward_queue[i].append(rewards[i])
+                    dones_queue[i].append(next_dones[i])
+                    state_queue[i].append(next_obs[i])
 
-                    if next_dones[i]:
-                        self.rb.add_trajectory(
-                            states=traj_states[i],
-                            actions=traj_actions[i],
-                            rewards=traj_rewards[i],
-                            dones=traj_dones[i],
+                    if len(state_queue[i]) == self.n_step_td+1:
+                        G = sum(self.gamma**j * reward_queue[i][j] for j in range(self.n_step_td))
+                        self.rb.add(
+                            state=state_queue[i][0],
+                            action=action_queue[i][0],
+                            reward=G,
+                            next_state=state_queue[i][-1],
+                            done=dones_queue[i][-1],
                         )
-                        traj_states[i] = []
-                        traj_actions[i] = []
-                        traj_rewards[i] = []
-                        traj_dones[i] = []
+                        if dones_queue[i][-1]:
+                            for k in range(1, self.n_step_td):
+                                remaining_steps = self.n_step_td - k
+                                G = sum(self.gamma ** j * reward_queue[i][k+j] for j in range(remaining_steps))
+                                self.rb.add(
+                                    state=state_queue[i][k],
+                                    action=action_queue[i][k],
+                                    reward=G,
+                                    next_state=state_queue[i][-1],
+                                    done=True,
+                                )
+                            state_queue[i].clear()
+                            action_queue[i].clear()
+                            reward_queue[i].clear()
+                            dones_queue[i].clear()
 
             obs = next_obs
             dones = next_dones
@@ -316,15 +333,13 @@ class DQN:
             if time_steps_so_far > self.start_time_steps and len(self.rb) > 0:
                 if time_steps_so_far % self.train_frequency == 0:
                     data = self.rb.sample(
-                        batch_size=self.batch_size,
-                        n_step=self.n_step_td,
-                        gamma=self.gamma,
+                        batch_size=self.batch_size
                     )
                     with torch.no_grad():
                         best_actions = self.q_network(data['next_state']).argmax(dim=1)
                         q_values_from_target = self.target_network(data['next_state'])
                         target_q = q_values_from_target.gather(1, best_actions.unsqueeze(1)).squeeze()
-                        td_target = data['reward'] + data['discount'] * target_q * (1 - data['done'].float())
+                        td_target = data['reward'] + (self.gamma ** self.n_step_td) * target_q * (1 - data['done'].float())
 
                     old_val = self.q_network(data['state']).gather(1, data['action'].unsqueeze(1)).squeeze()
                     loss = torch.nn.MSELoss()(td_target, old_val)
@@ -343,7 +358,8 @@ class DQN:
                     episode_rewards_since_log = []
 
                     self.counter += 1
-                    self._log_summary()
+                    if log_updates:
+                        self._log_summary()
 
                 if time_steps_so_far % self.target_network_frequency == 0:
                     for target_params, q_params in zip(self.target_network.parameters(), self.q_network.parameters()):
@@ -355,8 +371,8 @@ class DQN:
                     torch.save(self.q_network.state_dict(), self.model_path)
 
             time_steps_so_far += len(obs)
-
         self.run_evaluation()
+
 
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1
@@ -385,6 +401,7 @@ class DQN:
             torch.backends.cudnn.deterministic = True
             torch.backends.cudnn.benchmark = False
             print(f"Successfully set seed to {self.seed}")
+
 
     def _log_summary(self):
         delta_t = self.logger['delta_t']

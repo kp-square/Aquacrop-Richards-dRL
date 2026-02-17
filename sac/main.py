@@ -1,5 +1,5 @@
-from .sac import SAC
-from .network import GaussianActor, DiscreteActor, SoftQNetwork, DiscreteQNetwork
+from sac import SAC
+from network import GaussianActor, DiscreteActor, SoftQNetwork, DiscreteQNetwork
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -52,7 +52,8 @@ def objective(trial, args, envs):
         'parallel': args.parallel,
         'days_to_irr': args.days_to_irr,
         'finetune': args.finetune,
-        'log_results': args.log_results
+        'log_results': args.log_results,
+        'n_step_td': args.n_step_td
     }
 
     hyperparameters = {**base_hyperparameters, **suggested_hyperparameters}
@@ -102,16 +103,16 @@ def optimize(args):
         print(f"    {key}: {value}")
 
 
-def train(train_envs, hyperparameters, actor_model, critic_model, eval_on_base_policy, trial=None):
+def train(train_envs, test_envs, hyperparameters, actor_model, critic_model, eval_on_base_policy, trial=None):
     print(f"Training SAC", flush=True)
     action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
 
     if action_space_type == 'Discrete':
         model = SAC(actor_class=DiscreteActor, critic_class=DiscreteQNetwork,
-                    train_envs=train_envs, **hyperparameters)
+                    train_envs=train_envs, test_envs=test_envs, **hyperparameters)
     else:
         model = SAC(actor_class=GaussianActor, critic_class=SoftQNetwork,
-                    train_envs=train_envs, **hyperparameters)
+                    train_envs=train_envs, test_envs=test_envs, **hyperparameters)
 
     if actor_model != '' and critic_model != '':
         print(f'Loading in {actor_model} and {critic_model}...', flush=True)
@@ -175,7 +176,8 @@ def main(args):
         'days_to_irr': args.days_to_irr,
         'finetune': args.finetune,
         'log_results': args.log_results,
-        'alpha':args.alpha
+        'alpha': args.alpha,
+        'n_step_td': args.n_step_td
     }
 
     use_richards = args.use_richards
@@ -200,11 +202,15 @@ def main(args):
 
     print("Creating AquaCrop environment...")
     train_envs = []
+    test_envs = []
     for i in range(hyperparameters['train_envs_per_batch']):
         train_envs.append(AquaCropEnv(config))
 
+    for i in range(hyperparameters['val_envs_n']):
+        test_envs.append(AquaCropEnv(config))
+
     if args.mode == 'train':
-        _ = train(train_envs=train_envs, hyperparameters=hyperparameters,
+        _ = train(train_envs=train_envs, test_envs=test_envs, hyperparameters=hyperparameters,
                   actor_model=args.actor_model, critic_model=args.critic_model, eval_on_base_policy=args.use_base_policy)
     else:
         test(train_envs=train_envs, hyperparameters=hyperparameters, actor_model=args.actor_model)
@@ -224,7 +230,7 @@ if __name__ == '__main__':
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--year", type=int, required=False, default=0)
-    parser.add_argument("--train_time_steps", type=int, required=False, default=50_000)
+    parser.add_argument("--train_time_steps", type=int, required=False, default=20_000)
     parser.add_argument("--batch_size", type=int, required=False, default=256)
     parser.add_argument("--buffer_size", type=int, required=False, default=100000)
     parser.add_argument("--learning_starts", type=int, required=False, default=1000)
@@ -237,8 +243,9 @@ if __name__ == '__main__':
     parser.add_argument("--actor_lr", type=float, required=False, default=3e-4)
     parser.add_argument("--critic_lr", type=float, required=False, default=3e-4)
     parser.add_argument("--alpha", type=float, required=False, default=0.2)
-    parser.add_argument("--normalize_reward", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--normalize_reward", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--use_intermediate_reward", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--n_step_td", type=int, required=False, default=10)
     args = parser.parse_args()
 
     if not args.optimize:

@@ -10,49 +10,9 @@ from datetime import datetime, timedelta
 import json
 import optuna
 from collections import deque
+from buffer import ReplayBuffer
 
 ctx = get_context('spawn')
-
-
-class ReplayBuffer:
-    """Experience replay buffer for off-policy learning."""
-    def __init__(self, capacity, obs_dim, action_dim, discrete=False):
-        self.capacity = capacity
-        self.discrete = discrete
-        self.ptr = 0
-        self.size = 0
-
-        self.obs = np.zeros((capacity, obs_dim), dtype=np.float32)
-        if discrete:
-            self.actions = np.zeros((capacity,), dtype=np.int64)
-        else:
-            self.actions = np.zeros((capacity, action_dim), dtype=np.float32)
-        self.rewards = np.zeros((capacity,), dtype=np.float32)
-        self.next_obs = np.zeros((capacity, obs_dim), dtype=np.float32)
-        self.dones = np.zeros((capacity,), dtype=np.float32)
-
-    def add(self, obs, action, reward, next_obs, done):
-        self.obs[self.ptr] = obs
-        self.actions[self.ptr] = action
-        self.rewards[self.ptr] = reward
-        self.next_obs[self.ptr] = next_obs
-        self.dones[self.ptr] = done
-
-        self.ptr = (self.ptr + 1) % self.capacity
-        self.size = min(self.size + 1, self.capacity)
-
-    def sample(self, batch_size):
-        idxs = np.random.randint(0, self.size, size=batch_size)
-        return (
-            torch.FloatTensor(self.obs[idxs]),
-            torch.LongTensor(self.actions[idxs]) if self.discrete else torch.FloatTensor(self.actions[idxs]),
-            torch.FloatTensor(self.rewards[idxs]),
-            torch.FloatTensor(self.next_obs[idxs]),
-            torch.FloatTensor(self.dones[idxs])
-        )
-
-    def __len__(self):
-        return self.size
 
 
 def validate_results(env, actor, num, seed, use_base_policy=False):
@@ -101,6 +61,24 @@ def validate_results(env, actor, num, seed, use_base_policy=False):
     return env.simcalyear, sum(rewards), irr_results
 
 
+def run_episode_and_get_results(env, action, cum_reward, last_done, num, seed):
+    if last_done:
+        obs, _ = env.reset(options={'idx_year': num}, seed=num + seed)
+        return env, obs, 0, 0.0, 0.0, False
+    else:
+        obs, reward, terminated, truncated, _ = env.step(action)
+        cum_reward += reward
+        return env, obs, action, reward, cum_reward, terminated or truncated
+
+def worker_unpacker(params):
+    seed = params[-1]
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.use_deterministic_algorithms(True)
+    return run_episode_and_get_results(*params)
+
+
 def val_worker_unpacker(params):
     seed = params[-1]
     random.seed(seed)
@@ -113,7 +91,7 @@ def val_worker_unpacker(params):
 class SAC:
     """Soft Actor-Critic algorithm implementation."""
 
-    def __init__(self, actor_class, critic_class, train_envs, **hyperparameters):
+    def __init__(self, actor_class, critic_class, train_envs, test_envs, **hyperparameters):
         assert (type(train_envs[0].observation_space) is gym.spaces.Box)
         assert (type(train_envs[0].action_space) is gym.spaces.Box or
                 type(train_envs[0].action_space) is gym.spaces.Discrete)
@@ -139,11 +117,13 @@ class SAC:
         self.finetune = False
         self.seed = 42
         self.days_to_irr = 7
+        self.n_step_td = 1
 
         self._init_hyperparameters(hyperparameters)
 
         self.val_years = self.total_years - self.number_of_training_years
         self.train_envs = train_envs
+        self.test_envs = test_envs
 
         if self.use_richards:
             self.model_type += '_richards'
@@ -188,9 +168,11 @@ class SAC:
             self.alpha_optim = AdamW([self.log_alpha], lr=self.lr, weight_decay=0.01)
 
         # Replay buffer
-        self.replay_buffer = ReplayBuffer(
-            self.buffer_size, self.obs_dim, self.action_dim, self.discrete
-        )
+        # self.replay_buffer = ReplayBuffer(
+        #     self.buffer_size, self.obs_dim, self.action_dim, self.discrete
+        # )
+
+        self.replay_buffer = ReplayBuffer(self.buffer_size, (self.obs_dim,), device='cpu')
 
         self.counter = 0
 
@@ -211,7 +193,7 @@ class SAC:
             obs_tensor = torch.FloatTensor(obs).unsqueeze(0)
             if self.discrete:
                 action, log_prob, probs, entropy = self.actor.sample(obs_tensor, deterministic)
-                return action.item(), log_prob.item()
+                return action.squeeze(0), log_prob.squeeze(0)
             else:
                 action, log_prob = self.actor.sample(obs_tensor, deterministic)
                 return action.squeeze(0).numpy(), log_prob.item()
@@ -223,7 +205,7 @@ class SAC:
 
         # Sample from replay buffer
         obs, actions, rewards, next_obs, dones = self.replay_buffer.sample(self.batch_size)
-
+        dones = dones.float()
         # Update critic
         with torch.no_grad():
             if self.discrete:
@@ -234,13 +216,13 @@ class SAC:
                 next_q = torch.min(next_q1, next_q2)
                 # V(s') = sum_a pi(a|s') * (Q(s', a) - alpha * log pi(a|s'))
                 next_v = (next_probs * (next_q - self.alpha * next_log_probs)).sum(-1)
-                target_q = rewards + (1 - dones) * self.gamma * next_v
+                target_q = rewards + self.gamma ** self.n_step_td * (1 - dones) * self.gamma * next_v
             else:
                 # For continuous SAC
                 next_action, next_log_prob = self.actor.sample(next_obs)
                 next_q1, next_q2 = self.critic_target(next_obs, next_action)
                 next_q = torch.min(next_q1, next_q2).squeeze(-1)
-                target_q = rewards + (1 - dones) * self.gamma * (next_q - self.alpha * next_log_prob.squeeze(-1))
+                target_q = rewards + self.gamma ** self.n_step_td * (1 - dones) * self.gamma * (next_q - self.alpha * next_log_prob.squeeze(-1))
 
         if self.discrete:
             current_q1, current_q2 = self.critic(obs)
@@ -299,43 +281,51 @@ class SAC:
 
         return critic_loss.item(), actor_loss.item(), alpha_loss.item() if alpha_loss is not None else 0.0
 
-    def collect_rollout(self, env, env_idx):
-        """Collect one episode of experience."""
-        obs, _ = env.reset(options={'idx_year': env_idx % self.number_of_training_years}, seed=self.counter + env_idx)
-        done = False
-        episode_reward = 0
-        episode_length = 0
+    def run_envs_step(self, actions, cum_rewards, terminated):
+        without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
+        random.seed(self.counter)
+        random.shuffle(without_replacement)
+        observations = []
+        acts = []
+        dones = []
+        params = []
+        updated_envs = []
+        rewards = []
+        new_cum_rewards = []
+        if self.parallel:
+            for i, _num in enumerate(without_replacement):
+                params.append(
+                    (self.train_envs[i], actions[i], cum_rewards[i], terminated[i], _num,
+                     self.seed))
+            try:
+                with ProcessPoolExecutor() as executor:
+                    # pass self.envs is list of env, without_replacement is list of num
+                    for updated_env, obs, act, reward, cum_reward, done in executor.map(
+                            worker_unpacker, params):
+                        updated_envs.append(updated_env)
+                        observations.append(obs)
+                        rewards.append(reward)
+                        new_cum_rewards.append(cum_reward)
+                        acts.append(act)
+                        dones.append(done)
 
-        while not done:
-            if len(self.replay_buffer) < self.learning_starts:
-                # Random action during initial exploration
-                if self.discrete:
-                    action = env.action_space.sample()
-                else:
-                    action = np.random.uniform(0, 1, size=self.action_dim)
-                log_prob = 0
-            else:
-                action, log_prob = self.select_action(obs)
+                self.train_envs = updated_envs
+            except KeyboardInterrupt:
+                print("Caught KeyboardInterrupt, shutting down workers...")
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
 
-            next_obs, reward, terminated, truncated, _ = env.step(action)
-            done = terminated or truncated
+        else:
+            for i, _num in enumerate(without_replacement):
+                _, obs, act, reward, cum_reward, done = run_episode_and_get_results(self.train_envs[i], actions[i], cum_rewards[i], terminated[i], _num, self.seed)
+                observations.append(obs)
+                rewards.append(reward)
+                new_cum_rewards.append(cum_reward)
+                acts.append(act)
+                dones.append(done)
 
-            self.replay_buffer.add(obs, action, reward, next_obs, float(done))
+        return observations, rewards, new_cum_rewards, acts, dones
 
-            obs = next_obs
-            episode_reward += reward
-            episode_length += 1
-
-            # Perform updates
-            if len(self.replay_buffer) >= self.learning_starts:
-                for _ in range(self.updates_per_step):
-                    critic_loss, actor_loss, alpha_loss = self.update()
-                    if critic_loss is not None:
-                        self.logger['critic_losses'].append(critic_loss)
-                        self.logger['actor_losses'].append(actor_loss)
-                        self.logger['alpha_losses'].append(alpha_loss)
-
-        return episode_reward, episode_length
 
     def validate(self, log_results=False, allyears=False):
         """Run validation episodes."""
@@ -350,7 +340,7 @@ class SAC:
         if self.parallel:
             params = []
             for i, _num in enumerate(without_replacement):
-                params.append((self.train_envs[i], self.actor, _num, self.seed + i))
+                params.append((self.test_envs[i], self.actor, _num, self.seed + i))
             try:
                 with ProcessPoolExecutor(mp_context=ctx) as executor:
                     for simcalyear, reward, irr_results in executor.map(val_worker_unpacker, params):
@@ -363,7 +353,7 @@ class SAC:
         else:
             for i, _num in enumerate(without_replacement):
                 simcalyear, reward, irr_results = validate_results(
-                    self.train_envs[i], self.actor, _num, self.seed + i
+                    self.test_envs[i], self.actor, _num, self.seed + i
                 )
                 val_rewards.append(reward)
                 test_results[simcalyear] = {'irr': irr_results, 'reward': reward}
@@ -375,69 +365,137 @@ class SAC:
         self.logger['validation_reward'] = sum(val_rewards) / max(1, len(val_rewards))
         self.actor.train()
 
+
     def learn(self, total_time_steps, trial=None):
-        """Main training loop."""
-        print(f"Learning SAC... Total time steps: {total_time_steps}")
-        print(f"Using {len(self.train_envs)} environments, buffer size: {self.buffer_size}")
 
-        all_rewards = []
+        print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
+
         time_steps_so_far = 0
-        iterations_so_far = 0
-        best_validation_reward = float('-inf')
+        recent_episode_rewards = []
+        episode_rewards_since_log = []
+        obs = []
 
-        episode_rewards_window = deque(maxlen=100)
+        best_validation_reward = -float('inf')
 
-        if self.log_results:
-            self.validate(log_results=False)
+        # reset environments
+        without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
+        random.shuffle(without_replacement)
+        for i, _num in enumerate(without_replacement):
+            ob, _ = self.train_envs[i].reset(options={'idx_year': _num})
+            obs.append(ob)
 
+        dones = [False] * len(obs)
+        cum_rewards = [0] * len(obs)
+        state_queue = [deque(maxlen=self.n_step_td + 1) for _ in range(len(obs))]
+        action_queue = [deque(maxlen=self.n_step_td) for _ in range(len(obs))]
+        reward_queue = [deque(maxlen=self.n_step_td) for _ in range(len(obs))]
+        dones_queue = [deque(maxlen=self.n_step_td) for _ in range(len(obs))]
+
+        # Training Loop
         while time_steps_so_far < total_time_steps:
-            # Collect experience from each environment
-            batch_rewards = []
-            batch_lengths = []
+            if len(self.replay_buffer) < self.learning_starts:
+                # Random action during initial exploration
+                if self.discrete:
+                    actions = [self.train_envs[i].action_space.sample() for i in range(len(self.train_envs))]
+                else:
+                    actions = [np.random.uniform(0, 1, size=self.action_dim) for i in range(len(self.train_envs))]
+                log_prob = 0
+            else:
+                actions, log_prob = self.select_action(obs)
 
-            for i, env in enumerate(self.train_envs):
-                episode_reward, episode_length = self.collect_rollout(env, i + self.counter * len(self.train_envs))
-                batch_rewards.append(episode_reward)
-                batch_lengths.append(episode_length)
-                time_steps_so_far += episode_length
+            # if self.counter % self.validate_step == 0:
+            #     self.validate()
 
-            iterations_so_far += 1
-            self.counter += 1
+            (next_obs, rewards, cum_rewards, acts, next_dones) = self.run_envs_step(actions, cum_rewards, dones)
 
-            self.logger['time_steps_so_far'] = time_steps_so_far
-            self.logger['iterations_so_far'] = iterations_so_far
-            self.logger['episode_rewards'] = batch_rewards
+            log_updates = False
+            for i, done in enumerate(next_dones):
+                if done:
+                    recent_episode_rewards.append(cum_rewards[i])
+                    episode_rewards_since_log.append(cum_rewards[i])
+                    log_updates = True
 
-            avg_reward = np.mean(batch_rewards)
-            episode_rewards_window.append(avg_reward)
-            all_rewards.append(avg_reward)
+            if len(recent_episode_rewards) > 20:
+                recent_episode_rewards = recent_episode_rewards[-20:]
 
-            # Validation and logging
-            if self.log_results and iterations_so_far % 5 == 0:
-                self.validate(log_results=False)
-                self._log_summary()
+            for i in range(len(next_obs)):
+                if not dones[i]:
+                    if len(state_queue[i]) == 0:
+                        state_queue[i].append(obs[i])
+                    action_queue[i].append(acts[i])
+                    reward_queue[i].append(rewards[i])
+                    dones_queue[i].append(next_dones[i])
+                    state_queue[i].append(next_obs[i])
 
-                if self.logger['validation_reward'] > best_validation_reward:
-                    best_validation_reward = self.logger['validation_reward']
-                    torch.save(self.actor.state_dict(), self.actor_model_path)
-                    torch.save(self.critic.state_dict(), self.critic_model_path)
+                    if len(state_queue[i]) == self.n_step_td + 1:
+                        G = sum(self.gamma ** j * reward_queue[i][j] for j in range(self.n_step_td))
+                        self.replay_buffer.add(
+                            state=state_queue[i][0],
+                            action=action_queue[i][0],
+                            reward=G,
+                            next_state=state_queue[i][-1],
+                            done=dones_queue[i][-1],
+                        )
+                        if dones_queue[i][-1]:
+                            for k in range(1, self.n_step_td):
+                                remaining_steps = self.n_step_td - k
+                                G = sum(self.gamma ** j * reward_queue[i][k + j] for j in range(remaining_steps))
+                                self.replay_buffer.add(
+                                    state=state_queue[i][k],
+                                    action=action_queue[i][k],
+                                    reward=G,
+                                    next_state=state_queue[i][-1],
+                                    done=True,
+                                )
+                            state_queue[i].clear()
+                            action_queue[i].clear()
+                            reward_queue[i].clear()
+                            dones_queue[i].clear()
 
-            # Optuna pruning
-            if trial is not None:
-                trial.report(avg_reward, step=time_steps_so_far)
-                if trial.should_prune():
-                    raise optuna.exceptions.TrialPruned()
+            obs = next_obs
+            dones = next_dones
 
-            # Reset logger lists
-            self.logger['actor_losses'] = []
-            self.logger['critic_losses'] = []
-            self.logger['alpha_losses'] = []
+            if len(self.replay_buffer) > self.learning_starts:
+                for _ in range(self.updates_per_step):
+                    critic_loss, actor_loss, alpha_loss = self.update()
+                    if critic_loss is not None:
+                        self.logger['critic_losses'].append(critic_loss)
+                        self.logger['actor_losses'].append(actor_loss)
+                        self.logger['alpha_losses'].append(alpha_loss)
 
+                self.logger['time_steps_so_far'] = time_steps_so_far
+                self.logger['episode_rewards'] = episode_rewards_since_log.copy()
+                self.logger['recent_episode_rewards'] = recent_episode_rewards.copy()
+
+
+                self.counter += 1
+                self.logger['iterations_so_far'] = self.counter
+
+                # Validation and logging
+                if self.log_results and self.counter % 25 == 0:
+                    self.validate(log_results=False)
+                    self._log_summary()
+                    episode_rewards_since_log = []
+                    self.logger['actor_losses'] = []
+                    self.logger['critic_losses'] = []
+                    self.logger['alpha_losses'] = []
+
+                    if self.logger['validation_reward'] > best_validation_reward:
+                        best_validation_reward = self.logger['validation_reward']
+                        torch.save(self.actor.state_dict(), self.actor_model_path)
+                        torch.save(self.critic.state_dict(), self.critic_model_path)
+
+
+
+
+
+            time_steps_so_far += len(obs)
         if self.log_results:
             self.actor.load_state_dict(torch.load(self.actor_model_path))
             self.validate(log_results=True)
 
-        return np.mean(all_rewards[-5:]) if len(all_rewards) >= 5 else np.mean(all_rewards)
+        return np.mean(recent_episode_rewards[-5:]) if len(recent_episode_rewards) >= 5 else np.mean(recent_episode_rewards)
+
 
     def _init_hyperparameters(self, hyperparameters):
         self.max_time_steps_per_episode = 100

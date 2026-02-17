@@ -60,7 +60,7 @@ def main(args):
         'parallel': args.parallel,
         'days_to_irr': args.days_to_irr,
         'log_results': args.log_results,
-        'buffer_size': args.buffer_size,
+        'buffer_size': args.buffer_size
     }
 
     use_richards = args.use_richards
@@ -80,6 +80,7 @@ def main(args):
     config['use_richards'] = use_richards
     config['action_set'] = action_set
     config['days_to_irr'] = args.days_to_irr
+    config['normalize_reward'] = args.normalize_reward
 
     print("Creating AquaCrop environment...")
     train_envs = []
@@ -122,7 +123,8 @@ if __name__ == '__main__':
     parser.add_argument("--tau", type=float, required=False, default=0.005)
     parser.add_argument("--lr", type=float, required=False, default=1.0e-03)
     parser.add_argument("--max_grad_norm", type=float, required=False, default=0.5)
-    parser.add_argument("--n_step_td", type=int, required=False, default=5)
+    parser.add_argument("--n_step_td", type=int, required=False, default=10)
     parser.add_argument("--buffer_size", type=int, required=False, default=100000)
+    parser.add_argument("--normalize_reward", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     args = parser.parse_args()
     main(args)

@@ -7,7 +7,7 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 from multiprocessing import get_context
-from .buffer import ReplayBuffer
+from buffer import ReplayBuffer
 from datetime import datetime, timedelta
 import json
 from torch.optim.lr_scheduler import ExponentialLR
@@ -62,8 +62,10 @@ class DQN:
         self.max_grad_norm = 0.5
         self.seed = 1
         self.start_time_steps = 1000
+        self.n_step_td = 1
         self.model_type = 'dqn'
         self.days_to_irr = 7
+        self.buffer_size = 100000
         self.train_time_steps = 300_000
         self._init_hyperparameters(hyperparameters)
 
@@ -93,7 +95,7 @@ class DQN:
         self.optimizer = Adam(self.q_network.parameters(), lr=self.lr)
         self.scheduler = ExponentialLR(self.optimizer, gamma=0.9995)
         self.target_network.load_state_dict(self.q_network.state_dict())
-        self.rb = ReplayBuffer(10000, (self.obs_dim,), device='cpu')
+        self.rb = ReplayBuffer(self.buffer_size, (self.obs_dim,), device='cpu')
 
         self.counter = 0
 
@@ -102,6 +104,7 @@ class DQN:
             'time_steps_so_far': 0,
             'iterations_so_far': 0,
             'episode_rewards': [],
+            'recent_episode_rewards': [],
             'td_loss_val': 0,
             'q_values': 0,
             'validation_reward': 0
@@ -245,7 +248,8 @@ class DQN:
         print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
 
         time_steps_so_far = 0
-        episode_rewards = []
+        recent_episode_rewards = []
+        episode_rewards_since_log = []
         obs = []
 
         # reset environments
@@ -257,6 +261,10 @@ class DQN:
 
         dones = [False] * len(obs)
         cum_rewards = [0] * len(obs)
+        traj_states = [[] for _ in range(len(obs))]
+        traj_actions = [[] for _ in range(len(obs))]
+        traj_rewards = [[] for _ in range(len(obs))]
+        traj_dones = [[] for _ in range(len(obs))]
         # Training Loop
         while time_steps_so_far < total_time_steps:
             self.epsilon = linear_schedule(self.start_epsilon, self.end_epsilon,
@@ -275,27 +283,48 @@ class DQN:
 
             for i, done in enumerate(next_dones):
                 if done:
-                    episode_rewards.append(cum_rewards[i])
+                    recent_episode_rewards.append(cum_rewards[i])
+                    episode_rewards_since_log.append(cum_rewards[i])
 
-            if len(episode_rewards) > 20:
-                episode_rewards = episode_rewards[-20:]
+            if len(recent_episode_rewards) > 20:
+                recent_episode_rewards = recent_episode_rewards[-20:]
 
             for i in range(len(next_obs)):
-                #if not dones[i]:
-                self.rb.add(state=obs[i], action=acts[i], reward=rewards[i], next_state=next_obs[i], done=next_dones[i])
+                if not dones[i]:
+                    if len(traj_states[i]) == 0:
+                        traj_states[i].append(obs[i])
+                    traj_actions[i].append(acts[i])
+                    traj_rewards[i].append(rewards[i])
+                    traj_dones[i].append(next_dones[i])
+                    traj_states[i].append(next_obs[i])
+
+                    if next_dones[i]:
+                        self.rb.add_trajectory(
+                            states=traj_states[i],
+                            actions=traj_actions[i],
+                            rewards=traj_rewards[i],
+                            dones=traj_dones[i],
+                        )
+                        traj_states[i] = []
+                        traj_actions[i] = []
+                        traj_rewards[i] = []
+                        traj_dones[i] = []
 
             obs = next_obs
             dones = next_dones
 
-            if time_steps_so_far > self.start_time_steps:
+            if time_steps_so_far > self.start_time_steps and len(self.rb) > 0:
                 if time_steps_so_far % self.train_frequency == 0:
-                    data = self.rb.sample(self.batch_size)
+                    data = self.rb.sample(
+                        batch_size=self.batch_size,
+                        n_step=self.n_step_td,
+                        gamma=self.gamma,
+                    )
                     with torch.no_grad():
                         best_actions = self.q_network(data['next_state']).argmax(dim=1)
                         q_values_from_target = self.target_network(data['next_state'])
                         target_q = q_values_from_target.gather(1, best_actions.unsqueeze(1)).squeeze()
-                        # target_max, _ = self.target_network(data['next_state']).max(dim=1)
-                        td_target = data['reward'] + self.gamma * target_q * (1 - data['done'].float())
+                        td_target = data['reward'] + data['discount'] * target_q * (1 - data['done'].float())
 
                     old_val = self.q_network(data['state']).gather(1, data['action'].unsqueeze(1)).squeeze()
                     loss = torch.nn.MSELoss()(td_target, old_val)
@@ -309,7 +338,9 @@ class DQN:
                     self.logger['time_steps_so_far'] = time_steps_so_far
                     self.logger['td_loss_val'] = loss.item()
                     self.logger['q_values'] = old_val.mean().item()
-                    self.logger['episode_rewards'] = episode_rewards
+                    self.logger['episode_rewards'] = episode_rewards_since_log.copy()
+                    self.logger['recent_episode_rewards'] = recent_episode_rewards.copy()
+                    episode_rewards_since_log = []
 
                     self.counter += 1
                     self._log_summary()
@@ -338,6 +369,8 @@ class DQN:
         for param, val in hyperparameters.items():
             setattr(self, param, val)
 
+        self.n_step_td = max(1, int(self.n_step_td))
+
         if self.seed is not None:
             assert (type(self.seed) is int)
 
@@ -361,15 +394,20 @@ class DQN:
 
         t_so_far = self.logger['time_steps_so_far']
         i_so_far = self.counter
-        avg_ep_rewards = np.mean(self.logger['episode_rewards'])
-        max_reward = np.max(self.logger['episode_rewards'])
+        episode_rewards = self.logger['recent_episode_rewards']
+        if len(episode_rewards) > 0:
+            avg_ep_rewards = np.mean(episode_rewards)
+            max_reward = np.max(episode_rewards)
+        else:
+            avg_ep_rewards = float("nan")
+            max_reward = float("nan")
         td_val_loss = self.logger['td_loss_val']
         q_values = self.logger['q_values']
         avg_validation_reward = self.logger['validation_reward']
 
         # Round decimal places for more aesthetic logging messages
-        avg_ep_rewards = str(round(avg_ep_rewards, 2))
-        max_reward = str(round(max_reward, 2))
+        avg_ep_rewards = str(round(avg_ep_rewards, 2)) if not np.isnan(avg_ep_rewards) else "N/A"
+        max_reward = str(round(max_reward, 2)) if not np.isnan(max_reward) else "N/A"
         td_val_loss = str(round(td_val_loss, 5))
         q_values = str(round(q_values, 5))
 

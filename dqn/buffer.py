@@ -1,4 +1,6 @@
 import torch
+from collections import deque
+
 
 class ReplayBuffer:
     def __init__(
@@ -15,58 +17,104 @@ class ReplayBuffer:
         self.state_shape = tuple(state_shape)
         self.device = device
 
-        self.states = torch.zeros((self.buffer_size, *self.state_shape),
-                                  dtype=state_dtype, device=self.device)
-        self.next_states = torch.zeros_like(self.states)
+        self.state_dtype = state_dtype
+        self.action_dtype = action_dtype
+        self.reward_dtype = reward_dtype
+        self.done_dtype = done_dtype
 
-        # actions can be scalar (shape=()) or vector
-        self.actions = torch.zeros((self.buffer_size,), dtype=action_dtype, device=self.device)
-        self.rewards = torch.zeros((self.buffer_size,), dtype=reward_dtype, device=self.device)
-        self.dones = torch.zeros((self.buffer_size,), dtype=done_dtype, device=self.device)
+        self.trajectories = deque()
+        self.total_transitions = 0
 
-        self.length = 0
-        self.pos = 0
+    def add_trajectory(self, states, actions, rewards, dones):
+        if len(actions) == 0:
+            return
 
-    def add(self, state, action, reward, next_state, done):
-        # convert inputs to tensors on the same device (do not change dtype here)
-        s_t = torch.as_tensor(state, device=self.device)
-        ns_t = torch.as_tensor(next_state, device=self.device)
-        a_t = torch.as_tensor(action, device=self.device)
-        r_t = torch.as_tensor(reward, device=self.device)
-        d_t = torch.as_tensor(done, device=self.device)
+        if len(states) != len(actions) + 1:
+            raise ValueError("Trajectory must satisfy len(states) == len(actions) + 1")
+        if len(rewards) != len(actions) or len(dones) != len(actions):
+            raise ValueError("Actions, rewards, and dones must have identical lengths")
 
-        # ensure shapes match — copy_ raises a helpful error if shapes mismatch
-        self.states[self.pos].copy_(s_t)
-        self.next_states[self.pos].copy_(ns_t)
+        traj_len = len(actions)
+        if traj_len > self.buffer_size:
+            return
 
-        # actions may be scalar -> ensure shape compatibility
-        if self.actions.dim() == 1 and a_t.dim() == 0:
-            self.actions[self.pos] = a_t
-        else:
-            self.actions[self.pos].copy_(a_t.view(self.action_shape))
+        states_t = torch.as_tensor(states, dtype=self.state_dtype, device=self.device)
+        actions_t = torch.as_tensor(actions, dtype=self.action_dtype, device=self.device)
+        rewards_t = torch.as_tensor(rewards, dtype=self.reward_dtype, device=self.device)
+        dones_t = torch.as_tensor(dones, dtype=self.done_dtype, device=self.device)
 
-        self.rewards[self.pos] = r_t
-        self.dones[self.pos] = d_t
+        while self.total_transitions + traj_len > self.buffer_size and len(self.trajectories) > 0:
+            oldest = self.trajectories.popleft()
+            self.total_transitions -= oldest["length"]
 
-        # update counters (only once)
-        self.pos = (self.pos + 1) % self.buffer_size
-        if self.length < self.buffer_size:
-            self.length += 1
+        self.trajectories.append(
+            {
+                "states": states_t,      # T + 1
+                "actions": actions_t,    # T
+                "rewards": rewards_t,    # T
+                "dones": dones_t,        # T
+                "length": traj_len,
+            }
+        )
+        self.total_transitions += traj_len
 
-    def sample(self, batch_size: int):
-        if self.length == 0:
+    def sample(self, batch_size: int, n_step: int, gamma: float):
+        if len(self.trajectories) == 0:
             raise ValueError("Cannot sample from empty buffer")
-        b = min(batch_size, self.length)
-        idx = torch.randint(0, self.length, (b,), device=self.device)
+        if n_step < 1:
+            raise ValueError("n_step must be >= 1")
+
+        b = min(batch_size, self.total_transitions)
+        traj_indices = torch.randint(0, len(self.trajectories), (b,), device=self.device)
+
+        sampled_states = []
+        sampled_actions = []
+        sampled_rewards = []
+        sampled_next_states = []
+        sampled_dones = []
+        sampled_discounts = []
+
+        for traj_idx in traj_indices.tolist():
+            traj = self.trajectories[traj_idx]
+            traj_len = traj["length"]
+
+            start_idx = torch.randint(0, traj_len - n_step + 1, (1,), device=self.device).item()
+
+            cumulative_reward = torch.tensor(0.0, dtype=self.reward_dtype, device=self.device)
+            discount = torch.tensor(1.0, dtype=self.reward_dtype, device=self.device)
+            is_terminal = False
+            used_steps = 0
+
+            for k in range(n_step):
+                pos = start_idx + k
+                cumulative_reward = cumulative_reward + discount * traj["rewards"][pos]
+                used_steps += 1
+
+                if bool(traj["dones"][pos].item()):
+                    is_terminal = True
+                    break
+
+                discount = discount * gamma
+
+            bootstrap_idx = start_idx + used_steps
+            sampled_states.append(traj["states"][start_idx])
+            sampled_actions.append(traj["actions"][start_idx])
+            sampled_rewards.append(cumulative_reward)
+            sampled_next_states.append(traj["states"][bootstrap_idx])
+            sampled_dones.append(is_terminal)
+            sampled_discounts.append(
+                discount if not is_terminal else torch.tensor(0.0, dtype=self.reward_dtype, device=self.device)
+            )
 
         batch = {
-            "state": self.states[idx],
-            "action": self.actions[idx],
-            "reward": self.rewards[idx],
-            "next_state": self.next_states[idx],
-            "done": self.dones[idx],
+            "state": torch.stack(sampled_states, dim=0),
+            "action": torch.stack(sampled_actions, dim=0),
+            "reward": torch.stack(sampled_rewards, dim=0),
+            "next_state": torch.stack(sampled_next_states, dim=0),
+            "done": torch.as_tensor(sampled_dones, dtype=self.done_dtype, device=self.device),
+            "discount": torch.stack(sampled_discounts, dim=0),
         }
         return batch
 
     def __len__(self):
-        return self.length
+        return self.total_transitions

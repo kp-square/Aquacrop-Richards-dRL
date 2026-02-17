@@ -1,5 +1,5 @@
-from .dqn import DQN
-from .network import QNetwork
+from dqn import DQN
+from network import QNetwork
 import torch
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
@@ -33,6 +33,9 @@ def train(train_envs, hyperparameters, qnet_model):
 
 
 def main(args):
+    if args.n_step_td < 1:
+        raise ValueError("--n_step_td must be >= 1")
+
     hyperparameters = {
         'train_time_steps': args.train_time_steps,
         'train_envs_per_batch': args.train_envs_per_batch,
@@ -51,11 +54,13 @@ def main(args):
         'tau': args.tau,
         'save_freq': args.save_freq,
         'max_grad_norm': args.max_grad_norm,
+        'n_step_td': args.n_step_td,
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel,
         'days_to_irr': args.days_to_irr,
         'log_results': args.log_results,
+        'buffer_size': args.buffer_size,
     }
 
     use_richards = args.use_richards
@@ -94,12 +99,12 @@ if __name__ == '__main__':
     # mode, actor_model, critic_model, seed
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--qnet_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=71)
+    parser.add_argument("--seed", type=int, required=False, default=73)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
-    parser.add_argument("--train_time_steps", type=int, required=False, default=300_000)
+    parser.add_argument("--train_time_steps", type=int, required=False, default=20_000)
     parser.add_argument("--train_envs_per_batch", type=int, required=False, default=16)
     parser.add_argument("--val_envs_n", type=int, required=False, default=5)
     parser.add_argument("--number_of_training_years", type=int, required=False, default=16)
@@ -117,5 +122,7 @@ if __name__ == '__main__':
     parser.add_argument("--tau", type=float, required=False, default=0.005)
     parser.add_argument("--lr", type=float, required=False, default=1.0e-03)
     parser.add_argument("--max_grad_norm", type=float, required=False, default=0.5)
+    parser.add_argument("--n_step_td", type=int, required=False, default=5)
+    parser.add_argument("--buffer_size", type=int, required=False, default=100000)
     args = parser.parse_args()
     main(args)

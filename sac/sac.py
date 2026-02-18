@@ -216,13 +216,13 @@ class SAC:
                 next_q = torch.min(next_q1, next_q2)
                 # V(s') = sum_a pi(a|s') * (Q(s', a) - alpha * log pi(a|s'))
                 next_v = (next_probs * (next_q - self.alpha * next_log_probs)).sum(-1)
-                target_q = rewards + self.gamma ** self.n_step_td * (1 - dones) * self.gamma * next_v
+                target_q = rewards + self.gamma ** self.n_step_td * (1 - dones) * next_v
             else:
                 # For continuous SAC
                 next_action, next_log_prob = self.actor.sample(next_obs)
                 next_q1, next_q2 = self.critic_target(next_obs, next_action)
                 next_q = torch.min(next_q1, next_q2).squeeze(-1)
-                target_q = rewards + self.gamma ** self.n_step_td * (1 - dones) * self.gamma * (next_q - self.alpha * next_log_prob.squeeze(-1))
+                target_q = rewards + self.gamma ** self.n_step_td * (1 - dones) * (next_q - self.alpha * next_log_prob.squeeze(-1))
 
         if self.discrete:
             current_q1, current_q2 = self.critic(obs)
@@ -371,8 +371,7 @@ class SAC:
         print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
 
         time_steps_so_far = 0
-        recent_episode_rewards = []
-        episode_rewards_since_log = []
+        episode_rewards = deque(maxlen=48)
         obs = []
 
         best_validation_reward = -float('inf')
@@ -408,15 +407,9 @@ class SAC:
 
             (next_obs, rewards, cum_rewards, acts, next_dones) = self.run_envs_step(actions, cum_rewards, dones)
 
-            log_updates = False
             for i, done in enumerate(next_dones):
                 if done:
-                    recent_episode_rewards.append(cum_rewards[i])
-                    episode_rewards_since_log.append(cum_rewards[i])
-                    log_updates = True
-
-            if len(recent_episode_rewards) > 20:
-                recent_episode_rewards = recent_episode_rewards[-20:]
+                    episode_rewards.append(cum_rewards[i])
 
             for i in range(len(next_obs)):
                 if not dones[i]:
@@ -464,37 +457,31 @@ class SAC:
                         self.logger['alpha_losses'].append(alpha_loss)
 
                 self.logger['time_steps_so_far'] = time_steps_so_far
-                self.logger['episode_rewards'] = episode_rewards_since_log.copy()
-                self.logger['recent_episode_rewards'] = recent_episode_rewards.copy()
-
+                self.logger['episode_rewards'] = list(episode_rewards.copy())
 
                 self.counter += 1
                 self.logger['iterations_so_far'] = self.counter
 
                 # Validation and logging
                 if self.log_results and self.counter % 25 == 0:
-                    self.validate(log_results=False)
                     self._log_summary()
-                    episode_rewards_since_log = []
                     self.logger['actor_losses'] = []
                     self.logger['critic_losses'] = []
                     self.logger['alpha_losses'] = []
 
+                if self.counter % 250 == 0:
+                    self.validate()
                     if self.logger['validation_reward'] > best_validation_reward:
                         best_validation_reward = self.logger['validation_reward']
                         torch.save(self.actor.state_dict(), self.actor_model_path)
                         torch.save(self.critic.state_dict(), self.critic_model_path)
-
-
-
-
 
             time_steps_so_far += len(obs)
         if self.log_results:
             self.actor.load_state_dict(torch.load(self.actor_model_path))
             self.validate(log_results=True)
 
-        return np.mean(recent_episode_rewards[-5:]) if len(recent_episode_rewards) >= 5 else np.mean(recent_episode_rewards)
+        return np.mean(episode_rewards)
 
 
     def _init_hyperparameters(self, hyperparameters):
@@ -530,6 +517,10 @@ class SAC:
         avg_critic_loss = np.mean(self.logger['critic_losses']) if self.logger['critic_losses'] else 0
         avg_alpha_loss = np.mean(self.logger['alpha_losses']) if self.logger['alpha_losses'] else 0
         avg_validation_reward = self.logger['validation_reward']
+
+        # de-normalize
+        avg_ep_rewards = avg_ep_rewards * 100
+        avg_validation_reward = avg_validation_reward * 100
 
         log_file = open(f"{self.seed}_d{self.days_to_irr}_{self.model_type}_training_log.txt", "a")
 

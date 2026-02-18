@@ -18,9 +18,9 @@ def str_to_bool(value: str) -> bool:
         raise argparse.ArgumentTypeError(f"'{value}' is not a valid boolean value. Use 'true' or 'false'.")
 
 
-def train(train_envs, hyperparameters, qnet_model):
+def train(train_envs, test_envs, hyperparameters, qnet_model):
     print(f"Training", flush=True)
-    model = DQN(qnetwork=QNetwork, train_envs=train_envs, **hyperparameters)
+    model = DQN(qnetwork=QNetwork, train_envs=train_envs, test_envs=test_envs, **hyperparameters)
 
     if qnet_model != '':
         print(f'Loading in {qnet_model}', flush=True)
@@ -84,12 +84,16 @@ def main(args):
 
     print("Creating AquaCrop environment...")
     train_envs = []
+    test_envs = []
     for i in range(hyperparameters['train_envs_per_batch']):
         train_envs.append(AquaCropEnv(config))
 
+    for i in range(hyperparameters['val_envs_n']):
+        test_envs.append(AquaCropEnv(config))
+
     # Train or test, depending on the mode specified
     if args.mode == 'train':
-        train(train_envs=train_envs, hyperparameters=hyperparameters,
+        train(train_envs=train_envs, test_envs=test_envs, hyperparameters=hyperparameters,
               qnet_model=args.qnet_model)
     else:
         pass
@@ -112,7 +116,7 @@ if __name__ == '__main__':
     parser.add_argument("--total_years", type=int, required=False, default=21)
     parser.add_argument("--batch_size", type=int, required=False, default=128)
     parser.add_argument("--days_to_irr", type=int, required=False, default=7)
-    parser.add_argument("--start_time_steps", type=int, required=False, default=5000)
+    parser.add_argument("--start_time_steps", type=int, required=False, default=1000)
     parser.add_argument("--train_frequency", type=int, required=False, default=16)
     parser.add_argument("--target_network_frequency", type=int, required=False, default=1)
     parser.add_argument("--save_freq", type=int, required=False, default=10)

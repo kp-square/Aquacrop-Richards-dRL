@@ -15,6 +15,59 @@ from collections import deque
 ctx = get_context('spawn')
 
 
+def validate_results(env, actor, num, seed, use_base_policy=False):
+    """Run validation episode and return results."""
+    if use_base_policy:
+        env.normalize_obs = False
+    env.random_init = False
+    obs, _ = env.reset(options={'idx_year': num}, seed=num + seed)
+    action_type = 'Box' if type(env.action_space) is gym.spaces.Box else 'Discrete'
+    rewards = []
+    done = False
+    irr_results = {}
+
+    while not done:
+        if not use_base_policy:
+            with torch.no_grad():
+                obs_tensor = torch.FloatTensor(obs).unsqueeze(0)
+                q_values = actor(obs_tensor)
+                action = torch.argmax(q_values, dim=1).cpu().numpy()
+        else:
+            # Base policy fallback
+            if obs[0] > 0.4 and obs[1] < 120 and sum([obs[8] + obs[10] + obs[12] + obs[14]]) < 10.0:
+                action = 1
+            else:
+                action = 0
+
+        obs, reward, terminated, truncated, _ = env.step(action)
+        rewards.append(reward)
+
+        date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(
+            days=env.model._init_cond.dap - 1)
+        if action_type == 'Box':
+            irr_results[f'{date}'] = round(env.max_irr * float(action), 2)
+        else:
+            irr_results[f'{date}'] = env.action_depths[int(action)]
+
+        done = terminated or truncated
+        if done:
+            break
+
+    env.random_init = True
+    return env.simcalyear, sum(rewards), irr_results
+
+
+
+def val_worker_unpacker(params):
+    seed = params[-1]
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.use_deterministic_algorithms(True)
+    return validate_results(*params)
+
+
+
 def run_episode_and_get_results(env, action, cum_reward, last_done, num, seed):
     if last_done:
         obs, _ = env.reset(options={'idx_year': num}, seed=num + seed)
@@ -40,7 +93,7 @@ def linear_schedule(start_e: float, end_e: float, duration: int, t: int):
 
 
 class DQN:
-    def __init__(self, qnetwork, train_envs, **hyperparameters):
+    def __init__(self, qnetwork, train_envs, test_envs, **hyperparameters):
         assert (type(train_envs[0].observation_space) is gym.spaces.Box)
         assert (type(train_envs[0].action_space) is gym.spaces.Discrete)
         self.parallel = False
@@ -73,6 +126,7 @@ class DQN:
         self.val_years = self.total_years - self.number_of_training_years
 
         self.train_envs = train_envs
+        self.test_envs = test_envs
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
 
@@ -105,14 +159,13 @@ class DQN:
             'time_steps_so_far': 0,
             'iterations_so_far': 0,
             'episode_rewards': [],
-            'recent_episode_rewards': [],
             'td_loss_val': 0,
             'q_values': 0,
             'validation_reward': 0
         }
 
 
-    def run_evaluation(self):
+    def run_evaluation(self, final_eval=False):
         obs = []
         episode_rewards = []
 
@@ -123,9 +176,9 @@ class DQN:
         irr_results = {}
 
         for i, _num in enumerate(without_replacement):
-            ob, _ = self.train_envs[i].reset(options={'idx_year': _num})
+            ob, _ = self.test_envs[i].reset(options={'idx_year': _num})
             obs.append(ob)
-            irr_results[self.train_envs[i].simcalyear] = {}
+            irr_results[self.test_envs[i].simcalyear] = {}
             #weather_obs.append(weather_df)
         dones = [False] * len(obs)
         cum_rewards = [0] * len(obs)
@@ -135,7 +188,7 @@ class DQN:
             actions = torch.argmax(q_values, dim=1).cpu().numpy()
 
             for env_id, act in enumerate(actions):
-                env = self.train_envs[env_id]
+                env = self.test_envs[env_id]
                 date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(days=env.model._init_cond.dap-1)
                 irr_results[env.simcalyear][f'{date}'] = env.action_depths[int(act)]
 
@@ -144,13 +197,58 @@ class DQN:
             for i, done in enumerate(next_dones):
                 if done:
                     episode_rewards.append(cum_rewards[i])
+                    _, _ = self.test_envs[i].reset(options={'idx_year': _num})
             obs = next_obs
 
             if len(episode_rewards) == self.val_envs_n:
                 break
 
-        with open(self.eval_results_path, 'w') as f:
-            json.dump(irr_results, f, indent=2)
+        self.logger['validation_reward'] = np.mean(episode_rewards)
+        if final_eval:
+            with open(self.eval_results_path, 'w') as f:
+                json.dump(irr_results, f, indent=2)
+
+
+    def validate(self, log_results=False, allyears=False):
+        """Run validation episodes."""
+        self.q_network.eval()
+        without_replacement = [self.number_of_training_years + (i % self.val_years) for i in range(self.val_envs_n)]
+        if allyears:
+            without_replacement = [i for i in range(self.number_of_training_years + self.val_years)]
+
+        val_rewards = []
+        test_results = {}
+
+        if self.parallel:
+            params = []
+            for i, _num in enumerate(without_replacement):
+                params.append((self.test_envs[i], self.q_network, _num, self.seed + i))
+            try:
+                with ProcessPoolExecutor(mp_context=ctx) as executor:
+                    for simcalyear, reward, irr_results in executor.map(val_worker_unpacker, params):
+                        val_rewards.append(reward)
+                        test_results[simcalyear] = {'irr': irr_results, 'reward': reward}
+            except KeyboardInterrupt:
+                print("Caught KeyboardInterrupt, shutting down workers...")
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
+        else:
+            for i, _num in enumerate(without_replacement):
+                simcalyear, reward, irr_results = validate_results(
+                    self.test_envs[i], self.q_network, _num, self.seed + i
+                )
+                val_rewards.append(reward)
+                test_results[simcalyear] = {'irr': irr_results, 'reward': reward}
+
+        if log_results:
+            with open(f'{self.seed}_d{self.days_to_irr}_{self.model_type}_test_results.json', 'w') as f:
+                json.dump(test_results, f, indent=2)
+
+        self.logger['validation_reward'] = sum(val_rewards) / max(1, len(val_rewards))
+        self.q_network.train()
+
+
+
 
     def run_envs_step(self, actions, cum_rewards, terminated):
         without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
@@ -249,9 +347,9 @@ class DQN:
         print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
 
         time_steps_so_far = 0
-        recent_episode_rewards = []
-        episode_rewards_since_log = []
+        episode_rewards = deque(maxlen=48)
         obs = []
+        best_val_reward= -float('inf')
 
         # reset environments
         without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
@@ -286,12 +384,7 @@ class DQN:
             log_updates = False
             for i, done in enumerate(next_dones):
                 if done:
-                    recent_episode_rewards.append(cum_rewards[i])
-                    episode_rewards_since_log.append(cum_rewards[i])
-                    log_updates = True
-
-            if len(recent_episode_rewards) > 20:
-                recent_episode_rewards = recent_episode_rewards[-20:]
+                    episode_rewards.append(cum_rewards[i])
 
             for i in range(len(next_obs)):
                 if not dones[i]:
@@ -353,12 +446,12 @@ class DQN:
                     self.logger['time_steps_so_far'] = time_steps_so_far
                     self.logger['td_loss_val'] = loss.item()
                     self.logger['q_values'] = old_val.mean().item()
-                    self.logger['episode_rewards'] = episode_rewards_since_log.copy()
-                    self.logger['recent_episode_rewards'] = recent_episode_rewards.copy()
-                    episode_rewards_since_log = []
+                    self.logger['episode_rewards'] = list(episode_rewards.copy())
+                    self.logger['epsilon'] = self.epsilon
 
                     self.counter += 1
-                    if log_updates:
+
+                    if self.log_results and self.counter % 25 == 0:
                         self._log_summary()
 
                 if time_steps_so_far % self.target_network_frequency == 0:
@@ -367,11 +460,18 @@ class DQN:
                             self.tau * q_params.data + (1.0 - self.tau) * target_params.data
                         )
 
-                if self.log_results and time_steps_so_far % self.save_freq == 0:
-                    torch.save(self.q_network.state_dict(), self.model_path)
+                if self.counter % 25 == 0:
+                    self.validate()
+
+                    if self.log_results and self.logger['validation_reward'] > best_val_reward:
+                        best_val_reward = self.logger['validation_reward']
+                        torch.save(self.q_network.state_dict(), self.model_path)
 
             time_steps_so_far += len(obs)
-        self.run_evaluation()
+
+        if self.log_results:
+            self.q_network.load_state_dict(torch.load(self.model_path))
+            self.validate(log_results=True)
 
 
     def _init_hyperparameters(self, hyperparameters):
@@ -411,7 +511,7 @@ class DQN:
 
         t_so_far = self.logger['time_steps_so_far']
         i_so_far = self.counter
-        episode_rewards = self.logger['recent_episode_rewards']
+        episode_rewards = self.logger['episode_rewards']
         if len(episode_rewards) > 0:
             avg_ep_rewards = np.mean(episode_rewards)
             max_reward = np.max(episode_rewards)
@@ -421,6 +521,11 @@ class DQN:
         td_val_loss = self.logger['td_loss_val']
         q_values = self.logger['q_values']
         avg_validation_reward = self.logger['validation_reward']
+
+        # de-normalize
+        avg_ep_rewards = avg_ep_rewards * 100
+        avg_validation_reward = avg_validation_reward * 100
+        max_reward = max_reward * 100
 
         # Round decimal places for more aesthetic logging messages
         avg_ep_rewards = str(round(avg_ep_rewards, 2)) if not np.isnan(avg_ep_rewards) else "N/A"
@@ -438,6 +543,7 @@ class DQN:
         print(f"Maximum Episodic Return: {max_reward}", file=log_file, flush=True)
         print(f"Td value loss: {td_val_loss}", file=log_file, flush=True)
         print(f"Q values: {q_values}", file=log_file, flush=True)
+        print(f"Epsilon: {self.epsilon}", file=log_file, flush=True)
         print(f"Time steps So Far: {t_so_far}", file=log_file, flush=True)
         print(f"Iteration took: {delta_t} secs", file=log_file, flush=True)
         print(f"------------------------------------------------------", file=log_file, flush=True)

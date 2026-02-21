@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 import json
 import optuna
 from collections import deque
-from buffer import ReplayBuffer
+from .buffer import ReplayBuffer
 
 ctx = get_context('spawn')
 
@@ -159,7 +159,7 @@ class SAC:
         if self.auto_entropy_tuning:
             if self.discrete:
                 # For discrete, target entropy is -log(1/|A|) * ratio
-                self.target_entropy = -np.log(1.0 / self.action_dim) * 0.98
+                self.target_entropy = - 0.8 * np.log(1.0 / self.action_dim) * 0.98
             else:
                 # For continuous, target entropy is -dim(A)
                 self.target_entropy = -self.action_dim
@@ -185,6 +185,8 @@ class SAC:
             'critic_losses': [],
             'alpha_losses': [],
             'validation_reward': 0.0,
+            'Entropy': 0.0,
+            'Target Entropy': 0.0
         }
 
     def select_action(self, obs, deterministic=False):
@@ -274,7 +276,8 @@ class SAC:
             alpha_loss.backward()
             self.alpha_optim.step()
             self.alpha = self.log_alpha.exp().item()
-
+        self.logger['Entropy'] = entropy
+        self.logger['Target Entropy'] = self.target_entropy
         # Soft update target network
         for param, target_param in zip(self.critic.parameters(), self.critic_target.parameters()):
             target_param.data.copy_(self.tau * param.data + (1 - self.tau) * target_param.data)
@@ -518,6 +521,9 @@ class SAC:
         avg_alpha_loss = np.mean(self.logger['alpha_losses']) if self.logger['alpha_losses'] else 0
         avg_validation_reward = self.logger['validation_reward']
 
+        entropy = self.logger['Entropy']
+        t_entropy = self.logger['Target Entropy']
+        
         # de-normalize
         avg_ep_rewards = avg_ep_rewards * 100
         avg_validation_reward = avg_validation_reward * 100
@@ -532,6 +538,8 @@ class SAC:
         print(f"Average Critic Loss: {avg_critic_loss:.5f}", file=log_file, flush=True)
         print(f"Average Alpha Loss: {avg_alpha_loss:.5f}", file=log_file, flush=True)
         print(f"Current Alpha: {self.alpha:.4f}", file=log_file, flush=True)
+        print(f"Entropy: {entropy:.4f}", file=log_file, flush=True)
+        print(f"Target Entropy: {t_entropy:.4f}", file=log_file, flush=True)
         print(f"Buffer Size: {len(self.replay_buffer)}", file=log_file, flush=True)
         print(f"Time steps So Far: {t_so_far}", file=log_file, flush=True)
         print(f"Iteration took: {delta_t:.2f} secs", file=log_file, flush=True)

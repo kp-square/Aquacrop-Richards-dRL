@@ -1,5 +1,5 @@
-from sac import SAC
-from network import GaussianActor, DiscreteActor, SoftQNetwork, DiscreteQNetwork
+from .sac import SAC
+from .network import GaussianActor, DiscreteActor, SoftQNetwork, DiscreteQNetwork
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -177,7 +177,8 @@ def main(args):
         'finetune': args.finetune,
         'log_results': args.log_results,
         'alpha': args.alpha,
-        'n_step_td': args.n_step_td
+        'n_step_td': args.n_step_td,
+        'updates_per_step': args.updates_per_step
     }
 
     use_richards = args.use_richards
@@ -246,6 +247,7 @@ if __name__ == '__main__':
     parser.add_argument("--normalize_reward", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--use_intermediate_reward", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--n_step_td", type=int, required=False, default=10)
+    parser.add_argument("--updates_per_step", type=int, required=False, default=1)
     args = parser.parse_args()
 
     if not args.optimize:

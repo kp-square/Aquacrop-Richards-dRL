@@ -1,5 +1,6 @@
-from .dqn import DQN
-from .network import QNetwork
+from dqn import DQN
+from dqn_p import DQN as DQN_P
+from network import QNetwork
 import torch
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
@@ -20,7 +21,10 @@ def str_to_bool(value: str) -> bool:
 
 def train(train_envs, test_envs, hyperparameters, qnet_model):
     print(f"Training", flush=True)
-    model = DQN(qnetwork=QNetwork, train_envs=train_envs, test_envs=test_envs, **hyperparameters)
+    if hyperparameters["parallel"]:
+        model = DQN_P(qnetwork=QNetwork, train_envs=train_envs, test_envs=test_envs, **hyperparameters)
+    else:
+        model = DQN(qnetwork=QNetwork, train_envs=train_envs, test_envs=test_envs, **hyperparameters)
 
     if qnet_model != '':
         print(f'Loading in {qnet_model}', flush=True)
@@ -104,7 +108,7 @@ if __name__ == '__main__':
     # mode, actor_model, critic_model, seed
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--qnet_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=73)
+    parser.add_argument("--seed", type=int, required=False, default=75)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)

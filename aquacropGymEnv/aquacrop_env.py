@@ -277,6 +277,8 @@ class AquaCropEnv(gym.Env):
         self.mean = np.zeros(self.observation_space.shape)
         self.var = np.ones(self.observation_space.shape)
         self.random_init = True
+        self.test_years = [2004, 2006, 2009, 2013, 2022]
+        self.train_years = [j for j in range(2003, 2024) if j not in self.test_years]
 
 
     def states(self):
@@ -301,7 +303,12 @@ class AquaCropEnv(gym.Env):
         self.np_random, seed = seeding.np_random()
         if not self.eval:
             if options is not None:
-                self.simcalyear = self.year1 + options.get('idx_year', 0)
+                idx_year = options.get('idx_year', 0)
+                if idx_year < len(self.train_years):
+                    self.simcalyear = self.train_years[idx_year]
+                else:
+                    idx_year = idx_year - len(self.train_years)
+                    self.simcalyear = self.test_years[idx_year]
             else:
                 self.simcalyear = int(self.np_random.integers(self.year1, self.year2 + 1))
             self.chosen = self.simcalyear

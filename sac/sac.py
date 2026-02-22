@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 import json
 import optuna
 from collections import deque
-from .buffer import ReplayBuffer
+from buffer import ReplayBuffer
 
 ctx = get_context('spawn')
 
@@ -377,6 +377,8 @@ class SAC:
         episode_rewards = deque(maxlen=48)
         obs = []
 
+        self.validate(log_results=True)
+
         best_validation_reward = -float('inf')
 
         # reset environments
@@ -472,7 +474,7 @@ class SAC:
                     self.logger['critic_losses'] = []
                     self.logger['alpha_losses'] = []
 
-                if self.counter % 250 == 0:
+                if self.counter % 125 == 0:
                     self.validate()
                     if self.logger['validation_reward'] > best_validation_reward:
                         best_validation_reward = self.logger['validation_reward']

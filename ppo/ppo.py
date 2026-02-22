@@ -553,7 +553,7 @@ class PPO:
 
             actor_sch.step()
             critic_sch.step()
-            if self.log_results and iterations_so_far % 20 == 0:
+            if self.log_results and iterations_so_far % 2 == 0:
                 self.validate(log_results=False)
 
             if self.logger['validation_reward'] > best_validation_reward and self.log_results:

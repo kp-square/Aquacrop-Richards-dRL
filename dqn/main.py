@@ -1,6 +1,6 @@
-from dqn import DQN
-from dqn_p import DQN as DQN_P
-from network import QNetwork
+from .dqn import DQN
+from .dqn_p import DQN as DQN_P
+from .network import QNetwork
 import torch
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath

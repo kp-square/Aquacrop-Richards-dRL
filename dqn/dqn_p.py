@@ -7,7 +7,7 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 from multiprocessing import get_context
-from buffer import ReplayBuffer
+from .buffer import ReplayBuffer
 from datetime import datetime, timedelta
 import json
 from torch.optim.lr_scheduler import ExponentialLR
@@ -114,6 +114,8 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
             dones_queue.append(done)
             state_queue.append(next_obs)
 
+            already_sent = False
+
             if len(state_queue) == td_step + 1:
                 G = sum(gamma ** j * reward_queue[j] for j in range(td_step))
                 transitions_to_send.append((
@@ -123,22 +125,24 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
                     state_queue[-1],
                     dones_queue[-1],
                 ))
-                if dones_queue[-1]:
-                    for k in range(1, td_step):
-                        remaining_steps = td_step - k
-                        G = sum(gamma ** j * reward_queue[k + j] for j in range(remaining_steps))
-                        transitions_to_send.append((
-                            state_queue[k],
-                            action_queue[k],
-                            G,
-                            state_queue[-1],
-                            True
-                        ))
-                    state_queue.clear()
-                    action_queue.clear()
-                    reward_queue.clear()
-                    dones_queue.clear()
-
+                already_sent = True
+            if done:
+                start = 1 if already_sent else 0
+                for k in range(start, len(dones_queue)):
+                    remaining_steps = len(dones_queue) - k
+                    G = sum(gamma ** j * reward_queue[k + j] for j in range(remaining_steps))
+                    transitions_to_send.append((
+                        state_queue[k],
+                        action_queue[k],
+                        G,
+                        state_queue[-1],
+                        True
+                    ))
+                state_queue.clear()
+                action_queue.clear()
+                reward_queue.clear()
+                dones_queue.clear()
+            
             obs = env.reset(options={'idx_year': reset_id})[0] if done else next_obs
             res_q.put({'transitions': transitions_to_send, 'observation': obs})
 
@@ -220,9 +224,9 @@ class DQN:
         if self.use_richards:
             self.model_type += '_richards'
 
-        self.model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}.pth'
-        self.log_path = f"{self.seed}_d{self.days_to_irr}_{self.model_type}_training_log.txt"
-        self.eval_results_path = f'{self.seed}_d{self.days_to_irr}_{self.model_type}_test_results.json'
+        self.model_path = f'./{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}.pth'
+        self.log_path = f"{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_training_log.txt"
+        self.eval_results_path = f'{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_test_results.json'
 
         if type(train_envs[0].action_space) is gym.spaces.Box:
             self.action_dim = train_envs[0].action_space.shape[0]
@@ -297,8 +301,10 @@ class DQN:
         time_steps_so_far = 0
         episode_rewards = deque(maxlen=48)
         obs = []
-        best_val_reward= -float('inf')
 
+        self.validate()
+        best_val_reward= -float('inf')
+        
         names = [f"env_{i+1}" for i in range(len(self.train_envs))]
         processes, procs = setup_workers(self.train_envs, names, self.n_step_td, self.gamma)
 
@@ -335,10 +341,12 @@ class DQN:
                 batch = obj['transitions']
                 ob = obj['observation']
                 obs.append(ob)
+                added_reward = False
                 for transition in batch:
                     self.rb.add(state=transition[0], action=transition[1], reward=transition[2],
                                 next_state=transition[3], done=transition[4])
-                    if transition[4]:
+                    if not added_reward and transition[4]:
+                        added_reward = True
                         episode_rewards.append(transition[2])
 
             if time_steps_so_far % 10:
@@ -362,7 +370,8 @@ class DQN:
                     loss.backward()
                     torch.nn.utils.clip_grad_norm_(self.q_network.parameters(), self.max_grad_norm)
                     self.optimizer.step()
-                    self.scheduler.step()
+                    if self.counter % 10 == 0:
+                        self.scheduler.step()
 
                     self.logger['time_steps_so_far'] = time_steps_so_far
                     self.logger['td_loss_val'] = loss.item()
@@ -381,7 +390,7 @@ class DQN:
                             self.tau * q_params.data + (1.0 - self.tau) * target_params.data
                         )
 
-                if self.counter % 25 == 0:
+                if self.counter % 125 == 0:
                     self.validate()
 
                     if self.log_results and self.logger['validation_reward'] > best_val_reward:

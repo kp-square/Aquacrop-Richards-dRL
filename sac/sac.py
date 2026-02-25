@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 import json
 import optuna
 from collections import deque
-from buffer import ReplayBuffer
+from .buffer import ReplayBuffer
 
 ctx = get_context('spawn')
 

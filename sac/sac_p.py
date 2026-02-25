@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 import json
 import optuna
 from collections import deque
-from buffer import ReplayBuffer
+from .buffer import ReplayBuffer
 
 ctx = get_context('spawn')
 import multiprocessing as mp
@@ -112,6 +112,8 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
             dones_queue.append(done)
             state_queue.append(next_obs)
 
+            already_sent = False
+
             if len(state_queue) == td_step + 1:
                 G = sum(gamma ** j * reward_queue[j] for j in range(td_step))
                 transitions_to_send.append((
@@ -121,21 +123,23 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
                     state_queue[-1],
                     dones_queue[-1],
                 ))
-                if dones_queue[-1]:
-                    for k in range(1, td_step):
-                        remaining_steps = td_step - k
-                        G = sum(gamma ** j * reward_queue[k + j] for j in range(remaining_steps))
-                        transitions_to_send.append((
-                            state_queue[k],
-                            action_queue[k],
-                            G,
-                            state_queue[-1],
-                            True
-                        ))
-                    state_queue.clear()
-                    action_queue.clear()
-                    reward_queue.clear()
-                    dones_queue.clear()
+                already_sent = True
+            if done:
+                start = 1 if already_sent else 0
+                for k in range(start, len(dones_queue)):
+                    remaining_steps = len(dones_queue) - k
+                    G = sum(gamma ** j * reward_queue[k + j] for j in range(remaining_steps))
+                    transitions_to_send.append((
+                        state_queue[k],
+                        action_queue[k],
+                        G,
+                        state_queue[-1],
+                        True
+                    ))
+                state_queue.clear()
+                action_queue.clear()
+                reward_queue.clear()
+                dones_queue.clear()
 
             obs = env.reset(options={'idx_year': reset_id})[0] if done else next_obs
             res_q.put({'transitions': transitions_to_send, 'observation': obs})
@@ -219,8 +223,8 @@ class SAC:
         if self.finetune:
             self.model_type += '_ft'
 
-        self.actor_model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_actor.pth'
-        self.critic_model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_critic.pth'
+        self.actor_model_path = f'./{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_actor.pth'
+        self.critic_model_path = f'./{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_critic.pth'
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
         if type(train_envs[0].action_space) is gym.spaces.Box:
@@ -451,7 +455,7 @@ class SAC:
                 test_results[simcalyear] = {'irr': irr_results, 'reward': reward}
 
         if log_results:
-            with open(f'{self.seed}_d{self.days_to_irr}_{self.model_type}_test_results.json', 'w') as f:
+            with open(f'{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_test_results.json', 'w') as f:
                 json.dump(test_results, f, indent=2)
 
         self.logger['validation_reward'] = sum(val_rewards) / max(1, len(val_rewards))
@@ -466,7 +470,7 @@ class SAC:
         episode_rewards = deque(maxlen=48)
         obs = []
 
-        self.validate(log_results=True)
+        self.validate()
 
         best_validation_reward = -float('inf')
 
@@ -507,10 +511,12 @@ class SAC:
                 batch = obj['transitions']
                 ob = obj['observation']
                 obs.append(ob)
+                added_reward = False
                 for transition in batch:
                     self.replay_buffer.add(state=transition[0], action=transition[1], reward=transition[2],
                                 next_state=transition[3], done=transition[4])
-                    if transition[4]:
+                    if not added_reward and transition[4]:
+                        added_reward = True
                         episode_rewards.append(transition[2])
 
             if time_steps_so_far % 10:
@@ -598,7 +604,7 @@ class SAC:
         avg_ep_rewards = avg_ep_rewards * 100
         avg_validation_reward = avg_validation_reward * 100
 
-        log_file = open(f"{self.seed}_d{self.days_to_irr}_{self.model_type}_training_log.txt", "a")
+        log_file = open(f"{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_training_log.txt", "a")
 
         print(file=log_file, flush=True)
         print(f"-------------------- Iteration #{i_so_far} --------------------", file=log_file, flush=True)

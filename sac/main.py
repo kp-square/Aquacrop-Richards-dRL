@@ -1,6 +1,6 @@
-from sac import SAC
-from sac_p import SAC as SAC_P
-from network import GaussianActor, DiscreteActor, SoftQNetwork, DiscreteQNetwork
+from .sac import SAC
+from .sac_p import SAC as SAC_P
+from .network import GaussianActor, DiscreteActor, SoftQNetwork, DiscreteQNetwork
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config

@@ -7,7 +7,7 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 from multiprocessing import get_context
-from buffer import ReplayBuffer
+from .buffer import ReplayBuffer
 from datetime import datetime, timedelta
 import json
 from torch.optim.lr_scheduler import ExponentialLR
@@ -440,7 +440,8 @@ class DQN:
                     loss.backward()
                     torch.nn.utils.clip_grad_norm_(self.q_network.parameters(), self.max_grad_norm)
                     self.optimizer.step()
-                    self.scheduler.step()
+                    if self.counter % 10 == 0:
+                        self.scheduler.step()
 
                     self.logger['time_steps_so_far'] = time_steps_so_far
                     self.logger['td_loss_val'] = loss.item()

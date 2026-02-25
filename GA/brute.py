@@ -160,7 +160,7 @@ def worker_function(schedule_bits, soil_copy, crop_copy, config, potential_dates
         irr_method = IrrigationManagement(irrigation_method=0)
 
     # Init WC
-    init_wc_value = soil_copy.profile.th_fc
+    init_wc_value = soil_copy.profile.th_fc.copy()
     month = int(config['planting_date'].split('/')[0])
     day = int(config['planting_date'].split('/')[1])
     year = config["simcalyear"]

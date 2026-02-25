@@ -32,7 +32,7 @@ _config = dict(
     year2=2018,  # upper bound on train years
     max_year=2023, # latest year
     crop='Cotton',  # crop type (str or CropClass)
-    planting_date='04/02',  # Typical South Carolina cotton planting date (adjust as needed)
+    planting_date='05/03',  # Typical South Carolina cotton planting date (adjust as needed)
     soil='SandyLoam',  # Common soil type for cotton in SC (adjust to specific region if needed)
     dayshift=1,  # maximum number of days to simulate at start of season (randomly drawn)
     include_rain=True,  # Include rainfall in the simulation
@@ -42,9 +42,9 @@ _config = dict(
     irr_cap_half_DAP=-999,  # day after planting to half water supply (not used, keep as -999)
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
-    crop_price=628,  # $/ton - Example cotton price (adjust to current market price)
-    irrigation_cost=1.0,  # $/ha-mm - Example cost (adjust to local SC costs)
-    fixed_cost=1050,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
+    crop_price=754.87,  # $/ton - Example cotton price (adjust to current market price)
+    irrigation_cost=1.17,  # $/ha-mm - Example cost (adjust to local SC costs)
+    fixed_cost=2426,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
     normalize_obs=False,
@@ -56,11 +56,11 @@ _config = dict(
     simcalyear=2018,
     simstartyear=2003,
     use_richards=True,
-    soil_texture={'soil_types': ['LoamySand', 'Sand', 'Sand', 'Sand', 'SandyLoam', 'LoamySand' ],
+    soil_texture={'soil_types': ['LoamySand', 'LoamySand', 'SandyLoam', 'LoamySand', 'LoamySand', 'LoamySand' ],
                   'depths': [0.15, 0.3, 0.46, 0.61, 0.76, 0.91],
-                  'sand': [85.2, 88.8, 88.8, 83.2, 79.2, 82.8],
-                  'silt': [8.4, 8.8, 6.4, 10.4, 8.4, 6.8],
-                  'clay': [6.4, 2.4, 4.8, 6.4, 12.4, 10.4]},
+                  'sand': [80.8, 80.8, 78.8, 82.8, 80.4, 82.8],
+                  'silt': [14.8, 12.8, 10.8, 12.8, 14.8, 10.8],
+                  'clay': [4.4, 6.4, 10.4, 4.4, 4.8, 6.4]},
 
     get_weather_obs=False,
     use_intermediate_reward=False

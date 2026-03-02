@@ -57,15 +57,16 @@ def main(args):
     hyperparameters = {
         'train_time_steps': args.train_time_steps,
         'train_envs_per_batch': args.envs_per_batch,
-        'val_envs_n': 5,
+        'val_envs_n': 10,
         'max_time_steps_per_episode': 100,
-        'number_of_training_years': 16,
-        'total_years': 21,
+        'number_of_training_years': 24,
+        'total_years': 34,
         'gamma': 0.99,
         'seed': args.seed,
         'use_richards': args.use_richards,
         'parallel': args.parallel,
-        'days_to_irr': args.days_to_irr
+        'days_to_irr': args.days_to_irr,
+        'popsize': args.popsize
     }
     use_richards = args.use_richards
     action_set = args.action_set
@@ -74,7 +75,7 @@ def main(args):
     if use_richards:
         weather_file_path = get_filepath('all_georgia_climate_hourly_rh.txt')
     else:
-        weather_file_path = get_filepath('all_georgia_climate_daily.txt')
+        weather_file_path = get_filepath('all_georgia_climate_daily_extended.txt')
 
     weather_df = prepare_weather(weather_file_path, hourly=use_richards)
     eval_year = args.year
@@ -84,6 +85,7 @@ def main(args):
     config['use_richards'] = use_richards
     config['action_set'] = action_set
     config['days_to_irr'] = args.days_to_irr
+    config['random_init'] = False
 
     print("Creating AquaCrop environment...")
     train_envs = []
@@ -115,6 +117,7 @@ if __name__ == '__main__':
     parser.add_argument("--days_to_irr", type=int, required=False, default=7)
     parser.add_argument("--train_time_steps", type=int, required=False, default=120)
     parser.add_argument("--envs_per_batch", type=int, required=False, default=32)
+    parser.add_argument("--popsize", type=int, required=False, default=4)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

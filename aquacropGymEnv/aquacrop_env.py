@@ -36,7 +36,7 @@ south_carolina_cotton_config = dict(
     init_wc=InitialWaterContent(wc_type='Pct', value=[60]),
     # initial water content (adjust based on typical SC conditions)
     crop_price=754.87,  # $/ton - Example cotton price (adjust to current market price)
-    irrigation_cost=1.17,  # $/ha-mm - Example cost (adjust to local SC costs)
+    irrigation_cost=0.78,  # $/ha-mm - Example cost (adjust to local SC costs)
     fixed_cost=2426,  # Example fixed costs for GA cotton (adjust based on typical costs, include seed, fert, etc)
     best=np.ones(1000) * -1000,  # current best profit for each year
     observation_set='default',
@@ -49,6 +49,7 @@ south_carolina_cotton_config = dict(
     simcalyear=2018,
     simstartyear=2003,
     use_richards=True,
+    random_init=True,
     soil_texture={'soil_types': ['LoamySand', 'LoamySand', 'SandyLoam', 'LoamySand', 'LoamySand', 'LoamySand' ],
                   'depths': [0.15, 0.3, 0.46, 0.61, 0.76, 0.91],
                   'sand': [80.8, 80.8, 78.8, 82.8, 80.4, 82.8],
@@ -275,9 +276,9 @@ class AquaCropEnv(gym.Env):
 
         self.mean = np.zeros(self.observation_space.shape)
         self.var = np.ones(self.observation_space.shape)
-        self.random_init = True
-        self.test_years = [2004, 2006, 2009, 2013, 2022]
-        self.train_years = [j for j in range(2003, 2024) if j not in self.test_years]
+        self.random_init = config["random_init"]
+        self.test_years = [2004, 2005, 2007, 2010, 2019, 2021, 2033, 2034, 2035, 2036] #[2004, 2005, 2007, 2010, 2019, 2021]
+        self.train_years = [j for j in range(2003, 2037) if j not in self.test_years]
 
 
     def states(self):

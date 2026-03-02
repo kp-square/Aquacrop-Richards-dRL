@@ -190,6 +190,10 @@ class PPO:
 
         self.actor_model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_actor.pth'
         self.critic_model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_critic.pth'
+        self.log_file_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_training_log.txt'
+
+        with open(self.log_file_path, 'w') as f:
+            f.write(str(hyperparameters))
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
         if type(train_envs[0].action_space) is gym.spaces.Box:
@@ -423,8 +427,7 @@ class PPO:
         critic_sch = LinearLR(self.critic_optim, start_factor=1.0, end_factor=1e-2, total_iters=total_time_steps//timesteps_per_iter)
 
         best_validation_reward = float('-inf')
-        if self.log_results:
-            self.validate(log_results=False)
+        self.validate(log_results=False)
         
         bc_loss = torch.tensor(0.0)
         # Training Loop
@@ -553,7 +556,7 @@ class PPO:
 
             actor_sch.step()
             critic_sch.step()
-            if self.log_results and iterations_so_far % 2 == 0:
+            if iterations_so_far % 2 == 0:
                 self.validate(log_results=False)
 
             if self.logger['validation_reward'] > best_validation_reward and self.log_results:
@@ -567,7 +570,7 @@ class PPO:
             # OPTUNA PRUNING BLOCK
             if trial is not None:
                 # Report the reward at the current step/epoch
-                trial.report(avg_ep_rewards, step=time_steps_so_far)
+                trial.report(self.logger['validation_reward'], step=time_steps_so_far)
 
                 # Check if the trial should be killed
                 if trial.should_prune():
@@ -583,7 +586,7 @@ class PPO:
             self.actor.load_state_dict(torch.load(self.actor_model_path))
             self.validate(log_results=True)
 
-        return np.mean(all_rewards[-5:])
+        return self.logger['validation_reward']
 
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1
@@ -625,11 +628,11 @@ class PPO:
         t_so_far = self.logger['time_steps_so_far']
         i_so_far = self.logger['iterations_so_far']
         avg_ep_lens = np.mean(self.logger['batch_lengths'])
-        avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
-        max_reward = np.max([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']])
+        avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']]) * 100
+        max_reward = np.max([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']]) * 100
         avg_actor_loss = np.mean([np.mean(losses) for losses in self.logger['actor_losses']])
         avg_critic_loss = np.mean([np.mean(losses) for losses in self.logger['critic_losses']])
-        avg_validation_reward = self.logger['validation_reward']
+        avg_validation_reward = self.logger['validation_reward'] * 100
         avg_entropy = np.mean([np.mean(entropy) for entropy in self.logger['entropies']])
 
         # Round decimal places for more aesthetic logging messages
@@ -639,7 +642,7 @@ class PPO:
         avg_critic_loss = str(round(avg_critic_loss, 5))
         avg_entropy = str(round(avg_entropy, 4))
 
-        log_file = open(f"{self.seed}_d{self.days_to_irr}_{self.model_type}_training_log.txt", "a")
+        log_file = open(self.log_file_path, "a")
 
         # Print logging statements
         print(file=log_file, flush=True)

@@ -218,6 +218,7 @@ class DQN:
 
         self.train_envs = train_envs
         self.test_envs = test_envs
+        self.episode_length = 164 // self.days_to_irr
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
 
@@ -309,7 +310,7 @@ class DQN:
         processes, procs = setup_workers(self.train_envs, names, self.n_step_td, self.gamma)
 
         # reset environments
-        without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
+        without_replacement = [i % self.number_of_training_years for i in range(max(self.number_of_training_years, self.train_envs_per_batch))]
         random.shuffle(without_replacement)
 
         for (_, cmd_q, _), reset_id in zip(processes, without_replacement):
@@ -349,11 +350,11 @@ class DQN:
                         added_reward = True
                         episode_rewards.append(transition[2])
 
-            if time_steps_so_far % 10:
+            if time_steps_so_far % (len(self.train_envs) * self.episode_length) == 0:
                 random.shuffle(without_replacement)
 
             if time_steps_so_far > self.start_time_steps and len(self.rb) > 0:
-                if time_steps_so_far % self.train_frequency == 0:
+                if self.counter % 1 == 0:
                     data = self.rb.sample(
                         batch_size=self.batch_size
                     )
@@ -364,13 +365,13 @@ class DQN:
                         td_target = data['reward'] + (self.gamma ** self.n_step_td) * target_q * (1 - data['done'].float())
 
                     old_val = self.q_network(data['state']).gather(1, data['action'].unsqueeze(1)).squeeze()
-                    loss = torch.nn.MSELoss()(td_target, old_val)
+                    loss = torch.nn.MSELoss()(old_val, td_target)
 
                     self.optimizer.zero_grad()
                     loss.backward()
                     torch.nn.utils.clip_grad_norm_(self.q_network.parameters(), self.max_grad_norm)
                     self.optimizer.step()
-                    if self.counter % 10 == 0:
+                    if self.counter % 200 == 0:
                         self.scheduler.step()
 
                     self.logger['time_steps_so_far'] = time_steps_so_far
@@ -379,25 +380,24 @@ class DQN:
                     self.logger['episode_rewards'] = list(episode_rewards.copy())
                     self.logger['epsilon'] = self.epsilon
 
-                    self.counter += 1
+                self.counter += 1
 
-                    if self.log_results and self.counter % 25 == 0:
-                        self._log_summary()
+                if self.log_results and self.counter % self.episode_length == 0:
+                    self._log_summary()
 
-                if time_steps_so_far % self.target_network_frequency == 0:
-                    for target_params, q_params in zip(self.target_network.parameters(), self.q_network.parameters()):
-                        target_params.data.copy_(
-                            self.tau * q_params.data + (1.0 - self.tau) * target_params.data
-                        )
+                for target_params, q_params in zip(self.target_network.parameters(), self.q_network.parameters()):
+                    target_params.data.copy_(
+                        self.tau * q_params.data + (1.0 - self.tau) * target_params.data
+                    )
 
-                if self.counter % 125 == 0:
+                if self.counter % (5 * self.episode_length) == 0:
                     self.validate()
 
                     if self.log_results and self.logger['validation_reward'] > best_val_reward:
                         best_val_reward = self.logger['validation_reward']
                         torch.save(self.q_network.state_dict(), self.model_path)
 
-            time_steps_so_far += len(obs)
+            time_steps_so_far += len(self.train_envs)
 
         if self.log_results:
             self.q_network.load_state_dict(torch.load(self.model_path))

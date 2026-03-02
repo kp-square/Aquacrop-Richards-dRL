@@ -217,6 +217,7 @@ class SAC:
         self.val_years = self.total_years - self.number_of_training_years
         self.train_envs = train_envs
         self.test_envs = test_envs
+        self.episode_length = 164 // self.days_to_irr
 
         if self.use_richards:
             self.model_type += '_richards'
@@ -252,7 +253,7 @@ class SAC:
         if self.auto_entropy_tuning:
             if self.discrete:
                 # For discrete, target entropy is -log(1/|A|) * ratio
-                self.target_entropy = - 0.8 * np.log(1.0 / self.action_dim) * 0.98
+                self.target_entropy = - 0.78 * np.log(1.0 / self.action_dim)
             else:
                 # For continuous, target entropy is -dim(A)
                 self.target_entropy = -self.action_dim
@@ -282,6 +283,7 @@ class SAC:
             'Target Entropy': 0.0
         }
 
+    
     def select_action(self, obs, deterministic=False):
         """Select action from the policy."""
         with torch.no_grad():
@@ -293,6 +295,7 @@ class SAC:
                 action, log_prob = self.actor.sample(obs_tensor, deterministic)
                 return action.squeeze(0).numpy(), log_prob.item()
 
+    
     def update(self):
         """Perform one gradient update step."""
         if len(self.replay_buffer) < self.learning_starts:
@@ -377,8 +380,10 @@ class SAC:
 
         return critic_loss.item(), actor_loss.item(), alpha_loss.item() if alpha_loss is not None else 0.0
 
+    
     def run_envs_step(self, actions, cum_rewards, terminated):
-        without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
+        without_replacement = [i % self.number_of_training_years for i in range(max(self.number_of_training_years, self.train_envs_per_batch))]
+        
         random.seed(self.counter)
         random.shuffle(without_replacement)
         observations = []
@@ -473,6 +478,7 @@ class SAC:
         self.validate()
 
         best_validation_reward = -float('inf')
+        episode_count = 0
 
         names = [f"env_{i + 1}" for i in range(len(self.train_envs))]
         processes, procs = setup_workers(self.train_envs, names, self.n_step_td, self.gamma)
@@ -518,8 +524,9 @@ class SAC:
                     if not added_reward and transition[4]:
                         added_reward = True
                         episode_rewards.append(transition[2])
+                        episode_count += 1
 
-            if time_steps_so_far % 10:
+            if time_steps_so_far % self.episode_length or self.counter % self.episode_length:
                 random.shuffle(without_replacement)
 
             if len(self.replay_buffer) > self.learning_starts:
@@ -537,13 +544,13 @@ class SAC:
                 self.logger['iterations_so_far'] = self.counter
 
                 # Validation and logging
-                if self.log_results and self.counter % 25 == 0:
+                if self.log_results and self.counter % self.episode_length == 0:
                     self._log_summary()
                     self.logger['actor_losses'] = []
                     self.logger['critic_losses'] = []
                     self.logger['alpha_losses'] = []
 
-                if self.counter % 125 == 0:
+                if self.counter % (5 * self.episode_length) == 0:
                     self.validate()
                     if self.logger['validation_reward'] > best_validation_reward:
                         best_validation_reward = self.logger['validation_reward']
@@ -564,7 +571,7 @@ class SAC:
         return np.mean(episode_rewards)
 
     def _init_hyperparameters(self, hyperparameters):
-        self.max_time_steps_per_episode = 100
+        self.max_time_steps_per_episode = 200
 
         for param, val in hyperparameters.items():
             setattr(self, param, val)
@@ -583,6 +590,7 @@ class SAC:
             torch.backends.cudnn.benchmark = False
             print(f"Successfully set seed to {self.seed}")
 
+    
     def _log_summary(self):
         """Log training progress."""
         delta_t = self.logger['delta_t']

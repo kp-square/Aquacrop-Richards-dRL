@@ -17,7 +17,7 @@ import time
 # --- CONFIGURATION ---
 ctx = get_context('spawn')
 TOTAL_EVENTS = 21
-MAX_ONES = 21  # Note: You changed this from 8 to 4 in your code.
+MAX_ONES = 9  # Note: You changed this from 8 to 4 in your code.
 # With 4, total combs = 10,903. With 8, total combs = 880,970.
 
 # Set workers to CPU count for maximum speed
@@ -119,8 +119,10 @@ def main():
     parser = argparse.ArgumentParser()
     # crop_type, year, treatment_id, sirp_id, hourly, use_richards, WP, HI0, run_count
     parser.add_argument("--year", type=int, required=False, default=2019)
+    parser.add_argument("--num_workers", type=int, required=False, default=32)
     pargs = parser.parse_args()
     year = pargs.year
+    NUM_WORKERS = pargs.num_workers
     _config["simcalyear"] = year
 
     print("Initializing environment...")

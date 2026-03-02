@@ -193,8 +193,8 @@ class GA_DE:
         # Default hyperparameters
         self.parallel = False
         self.use_richards = False
-        self.number_of_training_years = 16
-        self.val_envs_n = 4
+        self.number_of_training_years = 15
+        self.val_envs_n = 6
         self.total_years = 20
         self.validate_step = 1
         self.log_results = True
@@ -205,7 +205,7 @@ class GA_DE:
         self.strategy = 'best1bin'  # DE strategy
         self.mutation = (0.5, 1.0)  # Mutation factor F (dithering range)
         self.recombination = 0.7  # Crossover probability CR
-        self.popsize = 4  # Population size multiplier
+        self.popsize = 8  # Population size multiplier
         self.maxiter = 5  # Maximum iterations
         self.tol = 1e-6  # Tolerance for convergence
         self.atol = 1e-6  # Absolute tolerance
@@ -484,13 +484,13 @@ class GA_DE:
             True to stop optimization, False to continue
         """
         self.generation += 1
-        #current_reward = -self._objective_function_sequential(xk)
+        current_reward = -self._objective_function_sequential(xk)
 
         self.logger['iterations_so_far'] = self.generation
         self.logger['generation_rewards'].append({
             'generation': self.generation,
             'best': self.best_reward,
-            #'current': current_reward,
+            'current': current_reward,
             'convergence': convergence
         })
 
@@ -501,8 +501,8 @@ class GA_DE:
             self._log_summary(self.generation, self.best_reward, convergence)
 
         # Periodic validation
-        # if self.generation % self.validate_step == 0:
-        #     self.validate(log_results=False)
+        if self.generation % self.validate_step == 0:
+            self.validate(log_results=False)
 
         return False  # Continue optimization
 

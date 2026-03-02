@@ -28,22 +28,19 @@ def objective(trial, args, envs):
     # Define the search space for the hyperparameters we want to tune.
     # Optuna will suggest a value for each hyperparameter in each trial.
     suggested_hyperparameters = {
-        'gamma': trial.suggest_categorical('gamma', [0.90, 0.95, 0.98, 0.99, 0.995, 0.999]),
-        'update_epochs': trial.suggest_int('update_epochs', 4, 20, step=2),
-        'lr': trial.suggest_float('lr', 1e-5, 1e-3, log=True),
-        'critic_lr': trial.suggest_float('critic_lr', 1e-5, 1e-2, log=True),
-        'clip': trial.suggest_float('clip', 0.1, 0.4, step=0.05),
-        'lamda': trial.suggest_float('lamda', 0.90, 1.0, step=0.01),
-        'batch_size': trial.suggest_categorical('batch_size', [32, 64, 128, 256]),
-        'ent_coef': trial.suggest_categorical('ent_coef', [0.0, 1e-5, 1e-4, 1e-3, 0.01, 0.05]),
+        'update_epochs': trial.suggest_int('update_epochs', 4, 12, step=2),
+        'lr': trial.suggest_float('lr', 1e-5, 5e-4, log=True),
+        'critic_lr': trial.suggest_float('critic_lr', 1e-5, 1e-3, log=True),
+        'batch_size': trial.suggest_categorical('batch_size', [32, 64]),
+        'ent_coef': trial.suggest_categorical('ent_coef', [0.02, 0.05, 0.1, 0.15]),
     }
 
     base_hyperparameters = {
         'train_time_steps': args.train_time_steps,
         'train_envs_per_batch': args.train_envs_per_batch,
-        'val_envs_n': 5,
+        'val_envs_n': 6,
         'max_time_steps_per_episode': 100,
-        'number_of_training_years': 16,
+        'number_of_training_years': 15,
         'total_years': 21,
         'gamma': args.gamma,
         'update_epochs': args.update_epochs,
@@ -88,6 +85,8 @@ def optimize(args):
     config['gendf'] = weather_df
     config['use_richards'] = use_richards
     config['action_set'] = action_set
+    config['days_to_irr'] = args.days_to_irr
+    config['normalize_reward'] = True
 
     envs = []
     for i in range(args.train_envs_per_batch):
@@ -168,9 +167,9 @@ def main(args):
     hyperparameters = {
         'train_time_steps': args.train_time_steps,
         'train_envs_per_batch': args.train_envs_per_batch,
-        'val_envs_n': 5,
+        'val_envs_n': 6,
         'max_time_steps_per_episode': 100,
-        'number_of_training_years': 16,
+        'number_of_training_years': 15,
         'total_years': 21,
         'gamma': args.gamma,
         'update_epochs': args.update_epochs,
@@ -205,6 +204,7 @@ def main(args):
     config['use_richards'] = use_richards
     config['action_set'] = action_set
     config['days_to_irr'] = args.days_to_irr
+    config['normalize_reward'] = True
 
     if args.ga_policy_path:
         hyperparameters["ga_policy"] = get_ga_policy(args.ga_policy_path)

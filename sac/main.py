@@ -167,9 +167,9 @@ def main(args):
     hyperparameters = {
         'train_time_steps': args.train_time_steps,
         'train_envs_per_batch': args.train_envs_per_batch,
-        'val_envs_n': 6,
+        'val_envs_n': 5,
         'max_time_steps_per_episode': 200,
-        'number_of_training_years': 15,
+        'number_of_training_years': 16,
         'total_years': 21,
         'gamma': args.gamma,
         'batch_size': args.batch_size,
@@ -248,7 +248,7 @@ if __name__ == '__main__':
     parser.add_argument("--gamma", type=float, required=False, default=0.9995)
     parser.add_argument("--tau", type=float, required=False, default=0.005)
     parser.add_argument("--finetune", type=str_to_bool, required=False, default=False)
-    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=15)
+    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=16)
     parser.add_argument("--auto_entropy_tuning", type=str_to_bool, required=False, default=True)
     parser.add_argument("--actor_lr", type=float, required=False, default=3e-4)
     parser.add_argument("--critic_lr", type=float, required=False, default=3e-4)

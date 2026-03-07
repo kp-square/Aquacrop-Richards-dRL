@@ -1,6 +1,7 @@
 import torch
 from torch import nn
 from torch.nn.functional import silu, softplus
+import math
 import numpy as np
 
 
@@ -12,16 +13,16 @@ class CriticFeedForwardNN(nn.Module):
         self.layer2 = nn.Linear(120, 84)
         self.layer3 = nn.Linear(84, out_dim)
 
-        # Initialize hidden layers with Xavier
-        nn.init.xavier_uniform_(self.layer1.weight, gain=nn.init.calculate_gain('relu'))
-        nn.init.constant_(self.layer1.bias, 0)
-        nn.init.xavier_uniform_(self.layer2.weight, gain=nn.init.calculate_gain('relu'))
-        nn.init.constant_(self.layer2.bias, 0)
+        # PPO-friendly init: orthogonal + sqrt(2) gain for hidden layers (works well with SiLU)
+        nn.init.orthogonal_(self.layer1.weight, gain=math.sqrt(2))
+        nn.init.constant_(self.layer1.bias, 0.0)
 
-        # --- RL-SPECIFIC TWEAK ---
-        # Initialize the final layer with very small weights for a near-uniform initial policy
-        nn.init.uniform_(self.layer3.weight, -0.01, 0.01)
-        nn.init.constant_(self.layer3.bias, 0)
+        nn.init.orthogonal_(self.layer2.weight, gain=math.sqrt(2))
+        nn.init.constant_(self.layer2.bias, 0.0)
+
+        # Critic head: not tiny (so values can learn quickly)
+        nn.init.orthogonal_(self.layer3.weight, gain=1.0)
+        nn.init.constant_(self.layer3.bias, 0.0)
 
     def forward(self, obs):
         if isinstance(obs, np.ndarray):
@@ -42,16 +43,17 @@ class ActorFeedForwardDiscreteNN(nn.Module):
         self.layer2 = nn.Linear(120, 84)
         self.layer3 = nn.Linear(84, out_dim)
 
-        # Initialize hidden layers with Xavier
-        nn.init.xavier_uniform_(self.layer1.weight, gain=nn.init.calculate_gain('relu'))
-        nn.init.constant_(self.layer1.bias, 0)
-        nn.init.xavier_uniform_(self.layer2.weight, gain=nn.init.calculate_gain('relu'))
-        nn.init.constant_(self.layer2.bias, 0)
+        # PPO-friendly init
+        nn.init.orthogonal_(self.layer1.weight, gain=math.sqrt(2))
+        nn.init.constant_(self.layer1.bias, 0.0)
 
-        # --- RL-SPECIFIC TWEAK ---
-        # Initialize the final layer with very small weights for a near-uniform initial policy
-        nn.init.uniform_(self.layer3.weight, -0.01, 0.01)
-        nn.init.constant_(self.layer3.bias, 0)
+        nn.init.orthogonal_(self.layer2.weight, gain=math.sqrt(2))
+        nn.init.constant_(self.layer2.bias, 0.0)
+
+        # Actor logits head: tiny init encourages near-uniform initial policy
+        nn.init.orthogonal_(self.layer3.weight, gain=0.01)
+        nn.init.constant_(self.layer3.bias, 0.0)
+
 
     def forward(self, obs):
         if isinstance(obs, np.ndarray):

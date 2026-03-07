@@ -224,8 +224,8 @@ class SAC:
         if self.finetune:
             self.model_type += '_ft'
 
-        self.actor_model_path = f'./{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_actor.pth'
-        self.critic_model_path = f'./{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_critic.pth'
+        self.action_dim = 0
+        action_type = ''
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
         if type(train_envs[0].action_space) is gym.spaces.Box:
@@ -236,6 +236,18 @@ class SAC:
             self.discrete = True
 
         self.action_space_type = 'Discrete' if self.discrete else 'Box'
+
+        if self.action_dim == 0:
+            action_type = 'cont'
+        elif self.action_dim == 2:
+            action_type = 'bin'
+        else:
+            action_type = 'desc'
+
+        self.actor_model_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_actor.pth'
+        self.critic_model_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_critic.pth'
+        self.log_file_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_training_log.txt'
+        self.result_file_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_test_results.json'
 
         # Initialize networks
         self.actor = actor_class(self.obs_dim, self.action_dim)
@@ -460,7 +472,7 @@ class SAC:
                 test_results[simcalyear] = {'irr': irr_results, 'reward': reward}
 
         if log_results:
-            with open(f'{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_test_results.json', 'w') as f:
+            with open(self.result_file_path, 'w') as f:
                 json.dump(test_results, f, indent=2)
 
         self.logger['validation_reward'] = sum(val_rewards) / max(1, len(val_rewards))
@@ -612,7 +624,7 @@ class SAC:
         avg_ep_rewards = avg_ep_rewards * 100
         avg_validation_reward = avg_validation_reward * 100
 
-        log_file = open(f"{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_training_log.txt", "a")
+        log_file = open(self.log_file_path, "a")
 
         print(file=log_file, flush=True)
         print(f"-------------------- Iteration #{i_so_far} --------------------", file=log_file, flush=True)

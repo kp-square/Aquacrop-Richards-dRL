@@ -38,9 +38,9 @@ def objective(trial, args, envs):
     base_hyperparameters = {
         'train_time_steps': args.train_time_steps,
         'train_envs_per_batch': args.train_envs_per_batch,
-        'val_envs_n': 6,
-        'max_time_steps_per_episode': 100,
-        'number_of_training_years': 15,
+        'val_envs_n': 5,
+        'max_time_steps_per_episode': 200,
+        'number_of_training_years': 16,
         'total_years': 21,
         'gamma': args.gamma,
         'update_epochs': args.update_epochs,
@@ -167,9 +167,9 @@ def main(args):
     hyperparameters = {
         'train_time_steps': args.train_time_steps,
         'train_envs_per_batch': args.train_envs_per_batch,
-        'val_envs_n': 6,
-        'max_time_steps_per_episode': 100,
-        'number_of_training_years': 15,
+        'val_envs_n': 5,
+        'max_time_steps_per_episode': 200,
+        'number_of_training_years': 16,
         'total_years': 21,
         'gamma': args.gamma,
         'update_epochs': args.update_epochs,
@@ -184,7 +184,8 @@ def main(args):
         'parallel': args.parallel,
         'days_to_irr': args.days_to_irr,
         'finetune': args.finetune,
-        'log_results': args.log_results
+        'log_results': args.log_results,
+        'normalize_rewards': args.normalize_rewards
     }
 
     use_richards = args.use_richards
@@ -204,7 +205,7 @@ def main(args):
     config['use_richards'] = use_richards
     config['action_set'] = action_set
     config['days_to_irr'] = args.days_to_irr
-    config['normalize_reward'] = True
+    config['normalize_reward'] = args.normalize_rewards
 
     if args.ga_policy_path:
         hyperparameters["ga_policy"] = get_ga_policy(args.ga_policy_path)
@@ -251,6 +252,7 @@ if __name__ == '__main__':
     parser.add_argument("--clip", type=float, required=False, default=0.2)
     parser.add_argument("--actor_lr", type=float, required=False, default=4.5e-4)
     parser.add_argument("--critic_lr", type=float, required=False, default=1.0e-3)
+    parser.add_argument("--normalize_rewards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

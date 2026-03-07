@@ -257,7 +257,7 @@ class AquaCropEnv(gym.Env):
             self.action_space = spaces.Box(low=0., high=1., shape=(1,), dtype=np.float32)
 
         elif self.action_set == 'depth_discreet':
-            self.action_depths = [0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25]
+            self.action_depths = [0, 3, 5, 7, 9, 11, 13, 15, 17, 19]
             self.action_space = spaces.Discrete(len(self.action_depths))
 
         elif self.action_set == 'binary':
@@ -277,8 +277,8 @@ class AquaCropEnv(gym.Env):
         self.mean = np.zeros(self.observation_space.shape)
         self.var = np.ones(self.observation_space.shape)
         self.random_init = config["random_init"]
-        self.test_years = [2004, 2005, 2007, 2010, 2019, 2021, 2033, 2034, 2035, 2036] #[2004, 2005, 2007, 2010, 2019, 2021]
-        self.train_years = [j for j in range(2003, 2037) if j not in self.test_years]
+        self.test_years = [2004, 2005, 2010, 2019, 2021]
+        self.train_years = [j for j in range(2003, 2024) if j not in self.test_years]
 
 
     def states(self):
@@ -333,8 +333,8 @@ class AquaCropEnv(gym.Env):
         self.month = self.planting_month #+ self.np_random.integers(0, 2)
         self.day = self.planting_day
 
-        # if self.random_init:
-        #     self.day += self.np_random.integers(0, 15)
+        if self.random_init:
+            self.day += self.np_random.integers(0, 7)
 
         soil_copy = copy.deepcopy(self.soil)
         crop_params = get_crop_params(self.crop_type)

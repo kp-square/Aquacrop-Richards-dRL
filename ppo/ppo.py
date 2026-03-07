@@ -173,6 +173,7 @@ class PPO:
         self.finetune = False
         self.ga_policy = []
         self.use_behavior_cloning = False
+        self.normalize_rewards = False
         self._init_hyperparameters(hyperparameters)
 
         self.val_years = self.total_years - self.number_of_training_years
@@ -188,18 +189,30 @@ class PPO:
         if self.use_behavior_cloning:
             self.model_type += '_bc'
 
-        self.actor_model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_actor.pth'
-        self.critic_model_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_critic.pth'
-        self.log_file_path = f'./{self.seed}_d{self.days_to_irr}_{self.model_type}_training_log.txt'
-
-        with open(self.log_file_path, 'w') as f:
-            f.write(str(hyperparameters))
+        self.action_dim = 0
+        action_type = ''
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
         if type(train_envs[0].action_space) is gym.spaces.Box:
             self.action_dim = train_envs[0].action_space.shape[0]
         else:
             self.action_dim = train_envs[0].action_space.n
+
+        if self.action_dim == 0:
+            action_type = 'cont'
+        elif self.action_dim == 2:
+            action_type = 'bin'
+        else:
+            action_type = 'desc'
+
+        self.actor_model_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_actor.pth'
+        self.critic_model_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_critic.pth'
+        self.log_file_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_training_log.txt'
+        self.result_file_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_test_results.json'
+
+        with open(self.log_file_path, 'w') as f:
+            f.write(str(hyperparameters))
+            
         self.action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
         self.actor = policy_class(self.obs_dim, self.action_dim)  # predicts action probability
         self.critic = critic_class(self.obs_dim, 1)  # evaluates the action
@@ -406,7 +419,7 @@ class PPO:
                 test_results[simcalyear]['irr'] = irr_results
                 test_results[simcalyear]['reward'] = reward
         if log_results:
-            with open(f'{self.seed}_d{self.days_to_irr}_{self.model_type}_test_results.json', 'w') as f:
+            with open(self.result_file_path, 'w') as f:
                 json.dump(test_results, f, indent=2)
         self.logger['validation_reward'] = sum(val_rewards)/max(1, len(val_rewards))
         self.actor.train()
@@ -590,7 +603,7 @@ class PPO:
 
     def _init_hyperparameters(self, hyperparameters):
         self.train_envs_per_batch = 1
-        self.max_time_steps_per_episode = 100
+        self.max_time_steps_per_episode = 200
         self.update_epochs = 10
         self.lr = 0.005
         self.critic_lr = 1e-3
@@ -625,14 +638,18 @@ class PPO:
         delta_t = (self.logger['delta_t'] - delta_t) / 1e9
         delta_t = str(round(delta_t, 2))
 
+        multiplier = 1
+        if self.normalize_rewards:
+            multiplier = 100
+
         t_so_far = self.logger['time_steps_so_far']
         i_so_far = self.logger['iterations_so_far']
         avg_ep_lens = np.mean(self.logger['batch_lengths'])
-        avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']]) * 100
-        max_reward = np.max([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']]) * 100
+        avg_ep_rewards = np.mean([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']]) * multiplier
+        max_reward = np.max([np.sum(ep_rewards) for ep_rewards in self.logger['batch_rewards']]) * multiplier
         avg_actor_loss = np.mean([np.mean(losses) for losses in self.logger['actor_losses']])
         avg_critic_loss = np.mean([np.mean(losses) for losses in self.logger['critic_losses']])
-        avg_validation_reward = self.logger['validation_reward'] * 100
+        avg_validation_reward = self.logger['validation_reward'] * multiplier
         avg_entropy = np.mean([np.mean(entropy) for entropy in self.logger['entropies']])
 
         # Round decimal places for more aesthetic logging messages

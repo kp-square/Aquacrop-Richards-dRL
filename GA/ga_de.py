@@ -94,7 +94,7 @@ def run_episode_and_get_results(env, policy, num, seed):
     ep_rewards = []
     ep_dones = []
 
-    for ep_t in range(100):
+    for ep_t in range(200):
         ep_obs.append(obs)
         action = get_action(policy, obs)
         obs, reward, terminated, truncated, _ = env.step(action)
@@ -155,7 +155,7 @@ def evaluate_policy_all_years(args):
         total_reward = 0.0
         done = False
 
-        for _ in range(100):
+        for _ in range(200):
             action = get_action(policy, obs)
             obs, reward, terminated, truncated, _ = env.step(action)
             total_reward += reward
@@ -195,7 +195,7 @@ class GA_DE:
         self.use_richards = False
         self.number_of_training_years = 15
         self.val_envs_n = 6
-        self.total_years = 20
+        self.total_years = 21
         self.validate_step = 1
         self.log_results = True
         self.train_envs_per_batch = 16
@@ -310,7 +310,7 @@ class GA_DE:
             total_reward = 0.0
             done = False
 
-            for _ in range(100):
+            for _ in range(200):
                 action = get_action(policy, obs)
                 obs, reward, terminated, truncated, _ = env.step(action)
                 total_reward += reward

@@ -225,14 +225,24 @@ class DQN:
         if self.use_richards:
             self.model_type += '_richards'
 
-        self.model_path = f'./{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}.pth'
-        self.log_path = f"{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_training_log.txt"
-        self.eval_results_path = f'{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_test_results.json'
-
+        self.action_dim = 0
+        action_type = ''
+        
         if type(train_envs[0].action_space) is gym.spaces.Box:
             self.action_dim = train_envs[0].action_space.shape[0]
         else:
             self.action_dim = train_envs[0].action_space.n
+
+        if self.action_dim == 0:
+            action_type = 'cont'
+        elif self.action_dim == 2:
+            action_type = 'bin'
+        else:
+            action_type = 'desc'
+
+        self.model_path = f'./dqn_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}.pth'
+        self.log_path = f"./dqn_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_training_log.txt"
+        self.result_file_path = f'./dqn_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_test_results.json'
 
         self.action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
 
@@ -289,7 +299,7 @@ class DQN:
                 test_results[simcalyear] = {'irr': irr_results, 'reward': reward}
 
         if log_results:
-            with open(f'{self.seed}_d{self.days_to_irr}_{self.model_type}_test_results.json', 'w') as f:
+            with open(self.result_file_path, 'w') as f:
                 json.dump(test_results, f, indent=2)
 
         self.logger['validation_reward'] = sum(val_rewards) / max(1, len(val_rewards))

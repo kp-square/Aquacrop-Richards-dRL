@@ -11,6 +11,8 @@ from multiprocessing import get_context
 from datetime import datetime, timedelta
 import json, optuna
 ctx = get_context('spawn')
+from collections import deque
+import multiprocessing as mp
 
 def get_action(actor, obs, deterministic=False, action_space_type='Box'):
     if action_space_type == 'Box':
@@ -128,6 +130,57 @@ def val_worker_unpacker(params):
     return validate_results(*params)
 
 
+def env_worker(env_id, env, cmd_q, res_q):
+    obs, _ = env.reset()
+    done = False
+
+    while True:
+        cmd, data, reset_id = cmd_q.get()
+        if cmd == "step":
+            if done:
+                transition_to_send = [None, 0, True]
+            else:
+                action = data
+                obs, reward, terminated, truncated, info = env.step(action)
+                done = terminated or truncated
+                transition_to_send = (obs, reward, done)
+
+            res_q.put(transition_to_send)
+
+        elif cmd == "reset":
+            obs, _ = env.reset(options={'idx_year': reset_id})
+            done = False
+            res_q.put(obs)
+
+        elif cmd == "exit":
+            break
+
+
+def setup_workers(envs, names):
+    num_workers = len(envs)
+    processes = []  # list of (name, command_queue, result_queue)
+    procs = []
+
+    # Spawn p2–p6
+    for i in range(num_workers):
+        name = names[i]
+        cmd_q = mp.Queue()
+        res_q = mp.Queue()
+
+        p = mp.Process(
+            target=env_worker,
+            args=(name, envs[i], cmd_q, res_q),
+            name=name,
+            daemon=True,
+        )
+
+        p.start()
+        processes.append((name, cmd_q, res_q))
+        procs.append(p)
+
+    return processes, procs
+
+
 def get_ga_actions(policy, observations, action_dim, action_type, decision_gap):
     """Get action from GA threshold policy."""
     actions = []
@@ -174,8 +227,11 @@ class PPO:
         self.ga_policy = []
         self.use_behavior_cloning = False
         self.normalize_rewards = False
-        self.expert_actions_controller = 0.9999
+        self.expert_actions_controller = 0.997
         self.expert_actions_prob_init = 0.5
+        self.bc_lambda_1 = 0.1
+        self.bc_lambda_2 = 0.995
+
         self._init_hyperparameters(hyperparameters)
 
         self.val_years = self.total_years - self.number_of_training_years
@@ -233,6 +289,103 @@ class PPO:
             'entropies': [],
             'validation_reward': 0.0,
         }
+
+    def rollout2(self, processes, names):
+        batch_obs = []
+        batch_acts = []
+        batch_log_probs = []
+        batch_rewards = []
+        batch_lengths = []
+        batch_done = []
+        batch_vals = []
+        without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
+        random.seed(self.counter)
+        random.shuffle(without_replacement)
+
+        if self.parallel:
+            nprocs = len(processes)
+            batch_obs_ = [[] for _ in range(nprocs)]
+            batch_acts_ = [[] for _ in range(nprocs)]
+            batch_log_probs_ = [[] for _ in range(nprocs)]
+            batch_rewards = [[] for _ in range(nprocs)]
+            batch_lengths = [0] * nprocs
+            batch_done = [[] for _ in range(nprocs)]
+            batch_vals = [[] for _ in range(nprocs)]
+
+            try:
+                for (_, cmd_q, _), reset_id in zip(processes, without_replacement):
+                    cmd_q.put(("reset", 0, reset_id))
+                obs = [res_q.get() for _, _, res_q in processes]
+                proc_ids = list(range(nprocs))
+
+                for _ in range(self.max_time_steps_per_episode):
+                    if not proc_ids:
+                        break
+
+                    curr_obs = obs
+
+                    with torch.no_grad():
+                        actions, log_probs, _ = get_action(
+                            self.actor, torch.Tensor(curr_obs), self.deterministic, self.action_space_type
+                        )
+                        vals = self.critic(torch.Tensor(curr_obs)).squeeze(-1)
+
+                    # send only to active workers
+                    for k, i in enumerate(proc_ids):
+                        processes[i][1].put(("step", actions[k], without_replacement[i]))
+
+                    new_obs = []
+                    new_proc_ids = []
+
+                    # receive only from active workers
+                    for k, i in enumerate(proc_ids):
+                        ob, reward, done = processes[i][2].get()
+
+                        batch_lengths[i] += 1
+                        batch_obs_[i].append(curr_obs[k])  # store s_t
+                        batch_rewards[i].append(reward)
+                        batch_done[i].append(done)
+                        batch_acts_[i].append(actions[k])
+                        batch_vals[i].append(vals[k])
+                        batch_log_probs_[i].append(log_probs[k])
+
+                        if not done:
+                            new_proc_ids.append(i)
+                            new_obs.append(ob)
+
+                    proc_ids = new_proc_ids
+                    obs = new_obs
+
+            except KeyboardInterrupt:
+                print("Caught KeyboardInterrupt, shutting down workers...")
+                raise
+
+            for i in range(len(batch_obs_)):
+                batch_obs.extend(batch_obs_[i])
+                batch_acts.extend(batch_acts_[i])
+                batch_log_probs.extend(batch_log_probs_[i])
+
+        else:
+            for i, _num in enumerate(without_replacement):
+                ep_obs, ep_acts, ep_rewards, ep_length, ep_log_probs, ep_dones, ep_vals \
+                    = run_episode_and_get_results(self.train_envs[i], self.actor, self.critic, _num,
+                                                  self.max_time_steps_per_episode, self.counter, self.deterministic)
+
+                batch_obs.extend(ep_obs)
+                batch_acts.extend(ep_acts)
+                batch_rewards.append(ep_rewards)
+                batch_lengths.append(ep_length)
+                batch_log_probs.extend(ep_log_probs)
+                batch_done.append(ep_dones)
+                batch_vals.append(ep_vals)
+
+        batch_obs = torch.from_numpy(np.array(batch_obs, dtype=np.float32))
+        batch_acts = torch.from_numpy(np.array(batch_acts, dtype=np.float32))
+        batch_log_probs = torch.from_numpy(np.array(batch_log_probs, dtype=np.float32))
+        self.logger['batch_rewards'] = batch_rewards
+        self.logger['batch_lengths'] = batch_lengths
+        return (batch_obs, batch_acts, batch_log_probs, batch_rewards,
+                batch_lengths, batch_vals, batch_done)
 
     def rollout(self):
         '''
@@ -431,7 +584,6 @@ class PPO:
         print(f"{self.train_envs_per_batch} episodes per batch for a total of {total_time_steps} time steps")
         all_rewards = []
         time_steps_so_far = 0
-        iterations_so_far = 0
         timesteps_per_iter = (168//self.days_to_irr) * len(self.train_envs)
 
         self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
@@ -439,6 +591,13 @@ class PPO:
         
         actor_sch = LinearLR(self.actor_optim, start_factor=1.0, end_factor=1e-2, total_iters=total_time_steps//timesteps_per_iter)
         critic_sch = LinearLR(self.critic_optim, start_factor=1.0, end_factor=1e-2, total_iters=total_time_steps//timesteps_per_iter)
+        processes = None
+        procs = None
+        names = None
+
+        if self.parallel:
+            names = [f"env_{i + 1}" for i in range(len(self.train_envs))]
+            processes, procs = setup_workers(self.train_envs, names)
 
         best_validation_reward = float('-inf')
         self.validate(log_results=False)
@@ -452,15 +611,14 @@ class PPO:
             #     self.validate()
 
             (batch_obs, batch_acts, batch_log_probs, batch_rewards, batch_length,
-             batch_vals, batch_dones) = self.rollout()
+             batch_vals, batch_dones) = self.rollout2(processes, names)
 
             self.actor.train()
             self.critic.train()
             time_steps_so_far += np.sum(batch_length)
-            iterations_so_far += 1
 
             self.logger['time_steps_so_far'] = time_steps_so_far
-            self.logger['iterations_so_far'] = iterations_so_far
+            self.logger['iterations_so_far'] = self.counter
 
             # critic_values, _ = self.evaluate(batch_obs, batch_acts)
             # advantages = batch_rewards_to_go - critic_values.detach()
@@ -469,10 +627,9 @@ class PPO:
             # normalize the advantages
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-10)
 
-            bc_lambda0 = 1.0
-            bc_lambda1 = 0.95
             current_max_advantage = max(0.0, advantages.max().item())
-            bc_weight = bc_lambda0 * (bc_lambda1 ** iterations_so_far) * current_max_advantage
+            bc_weight = self.bc_lambda_1 * (self.bc_lambda_2 ** self.counter) * current_max_advantage
+
             bc_warmup_timesteps = 10000
 
             total_samples = advantages.size(0)
@@ -534,7 +691,6 @@ class PPO:
                     entropy_vals.append(entropy_loss.item())
 
                     # if behavior cloning is being used bc_loss is non-zero else it's zero
-                    bc_loss = torch.clamp(bc_loss, min=0.0, max=0.1)
                     actor_loss = L_clipped + bc_loss - self.ent_coef * entropy_loss
                     
                     # --- CRITIC LOSS ---
@@ -564,6 +720,7 @@ class PPO:
                 self.logger['actor_losses'].append(actor_losses)
                 self.logger['critic_losses'].append(critic_losses)
                 self.logger['entropies'].append(entropy_vals)
+
             if self.log_results:
                 self._log_summary()
 
@@ -572,7 +729,8 @@ class PPO:
             actor_sch.step()
             critic_sch.step()
             bc_prob = self.expert_actions_prob_init * self.expert_actions_controller ** self.counter
-            if iterations_so_far % 2 == 0:
+
+            if self.counter % 5 == 0:
                 self.validate(log_results=False)
 
             if self.logger['validation_reward'] > best_validation_reward and self.log_results:
@@ -601,6 +759,13 @@ class PPO:
         if self.log_results:
             self.actor.load_state_dict(torch.load(self.actor_model_path))
             self.validate(log_results=True)
+
+        if processes:
+            for (_, cmd_q, _), reset_id in zip(processes, range(len(processes))):
+                cmd_q.put(("exit", 0, reset_id))
+
+            for p in procs:
+                p.join()
 
         return self.logger['validation_reward']
 

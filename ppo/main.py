@@ -1,5 +1,5 @@
-from ppo import PPO
-from network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
+from .ppo import PPO
+from .network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -186,7 +186,9 @@ def main(args):
         'log_results': args.log_results,
         'normalize_rewards': args.normalize_rewards,
         'expert_actions_prob_init': args.expert_actions_prob_init,
-        'expert_actions_controller': args.expert_actions_controller
+        'expert_actions_controller': args.expert_actions_controller,
+        'bc_lambda_1': args.bc_lambda_1,
+        'bc_lambda_2': args.bc_lambda_2
     }
 
     use_richards = args.use_richards
@@ -231,12 +233,12 @@ if __name__ == '__main__':
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--actor_model", type=str, required=False, default='')
     parser.add_argument("--critic_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=62)
+    parser.add_argument("--seed", type=int, required=False, default=68)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--optimize", type=str_to_bool, required=False, metavar='{true/false}', default=False)
-    parser.add_argument("--action_set", type=str, required=False, default='binary')
+    parser.add_argument("--action_set", type=str, required=False, default='depth_discreet')
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--year", type=int, required=False, default=0)
@@ -247,15 +249,17 @@ if __name__ == '__main__':
     parser.add_argument("--gae_lambda", type=float, required=False, default=1.0)
     parser.add_argument("--finetune", type=str_to_bool, required=False, default=False)
     parser.add_argument("--ga_policy_path", type=str, required=False, default='')
-    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=8)
+    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=32)
     parser.add_argument("--update_epochs", type=int, required=False, default=10)
     parser.add_argument("--ent_coef", type=float, required=False, default=0.02)
     parser.add_argument("--clip", type=float, required=False, default=0.2)
     parser.add_argument("--actor_lr", type=float, required=False, default=2.5e-4)
     parser.add_argument("--critic_lr", type=float, required=False, default=6.8e-3)
     parser.add_argument("--normalize_rewards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
-    parser.add_argument("--expert_actions_controller", type=float, required=False, default=0.9999)
-    parser.add_argument("--expert_actions_prob_init", type=float, required=False, default=0.5)
+    parser.add_argument("--expert_actions_controller", type=float, required=False, default=0.997)
+    parser.add_argument("--expert_actions_prob_init", type=float, required=False, default=0.9)
+    parser.add_argument("--bc_lambda_1", type=float, required=False, default=0.02)
+    parser.add_argument("--bc_lambda_2", type=float, required=False, default=0.995)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

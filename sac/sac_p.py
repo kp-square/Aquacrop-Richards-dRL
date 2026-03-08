@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 import json
 import optuna
 from collections import deque
-from buffer import ReplayBuffer
+from .buffer import ReplayBuffer
 import sys
 
 ctx = get_context('spawn')
@@ -558,7 +558,7 @@ class SAC:
         random.shuffle(without_replacement)
 
         for (_, cmd_q, _), reset_id in zip(processes, without_replacement):
-            cmd_q.put(("reset", 0, reset_id))
+            cmd_q.put(("reset", 0, False, reset_id))
 
         transitions = [res_q.get() for _, _, res_q in processes]
         for transition, name in zip(transitions, names):
@@ -642,7 +642,7 @@ class SAC:
             self.validate(log_results=True)
 
         for (_, cmd_q, _), reset_id in zip(processes, without_replacement):
-            cmd_q.put(("exit", 0, reset_id))
+            cmd_q.put(("exit", 0, False, reset_id))
 
         for p in procs:
             p.join()

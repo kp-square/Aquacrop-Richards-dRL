@@ -1,6 +1,6 @@
-from dqn import DQN
-from dqn_p import DQN as DQN_P
-from network import QNetwork
+from .dqn import DQN
+from .dqn_p import DQN as DQN_P
+from .network import QNetwork
 import torch
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
@@ -36,13 +36,11 @@ def train(train_envs, test_envs, hyperparameters, qnet_model):
 
     model.learn(total_time_steps=hyperparameters['train_time_steps'])
 
-
 def get_ga_policy(policy_path):
     with open(policy_path, 'r') as f:
         ga_results = json.load(f)
     policy = ga_results['best_policy']
     return policy
-
 
 def main(args):
     if args.n_step_td < 1:
@@ -122,7 +120,7 @@ if __name__ == '__main__':
     # mode, actor_model, critic_model, seed
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--qnet_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=81)
+    parser.add_argument("--seed", type=int, required=False, default=83)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)

@@ -1,6 +1,6 @@
-from sac import SAC
-from sac_p import SAC as SAC_P
-from network import GaussianActor, DiscreteActor, SoftQNetwork, DiscreteQNetwork
+from .sac import SAC
+from .sac_p import SAC as SAC_P
+from .network import GaussianActor, DiscreteActor, SoftQNetwork, DiscreteQNetwork
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -244,7 +244,7 @@ if __name__ == '__main__':
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--actor_model", type=str, required=False, default='')
     parser.add_argument("--critic_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=66)
+    parser.add_argument("--seed", type=int, required=False, default=69)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
@@ -253,7 +253,7 @@ if __name__ == '__main__':
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--year", type=int, required=False, default=0)
-    parser.add_argument("--train_time_steps", type=int, required=False, default=10_000)
+    parser.add_argument("--train_time_steps", type=int, required=False, default=20_000)
     parser.add_argument("--batch_size", type=int, required=False, default=256)
     parser.add_argument("--buffer_size", type=int, required=False, default=100000)
     parser.add_argument("--learning_starts", type=int, required=False, default=1000)
@@ -261,14 +261,14 @@ if __name__ == '__main__':
     parser.add_argument("--gamma", type=float, required=False, default=0.9995)
     parser.add_argument("--tau", type=float, required=False, default=0.005)
     parser.add_argument("--finetune", type=str_to_bool, required=False, default=False)
-    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=8)
+    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=16)
     parser.add_argument("--auto_entropy_tuning", type=str_to_bool, required=False, default=True)
     parser.add_argument("--actor_lr", type=float, required=False, default=3e-4)
     parser.add_argument("--critic_lr", type=float, required=False, default=3e-4)
     parser.add_argument("--alpha", type=float, required=False, default=0.2)
     parser.add_argument("--normalize_reward", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--use_intermediate_reward", type=str_to_bool, required=False, metavar='{true/false}', default=False)
-    parser.add_argument("--n_step_td", type=int, required=False, default=10)
+    parser.add_argument("--n_step_td", type=int, required=False, default=60)
     parser.add_argument("--updates_per_step", type=int, required=False, default=2)
     parser.add_argument("--ga_policy_path", type=str, required=False, default='')
     parser.add_argument("--expert_actions_controller", type=float, required=False, default=0.9999)

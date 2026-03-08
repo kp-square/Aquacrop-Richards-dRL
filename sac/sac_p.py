@@ -11,6 +11,7 @@ import json
 import optuna
 from collections import deque
 from buffer import ReplayBuffer
+import sys
 
 ctx = get_context('spawn')
 import multiprocessing as mp
@@ -116,9 +117,10 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
     state_queue = deque(maxlen=td_step+1)
     action_queue = deque(maxlen=td_step)
     reward_queue = deque(maxlen=td_step)
+    is_expert_queue = deque(maxlen=td_step)
     dones_queue = deque(maxlen=td_step)
     while True:
-        cmd, data, reset_id = cmd_q.get()
+        cmd, data, is_expert, reset_id = cmd_q.get()
 
         if cmd == "step":
             transitions_to_send = []
@@ -129,6 +131,7 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
             if len(state_queue) == 0:
                 state_queue.append(obs)
             action_queue.append(action)
+            is_expert_queue.append(is_expert)
             reward_queue.append(reward)
             dones_queue.append(done)
             state_queue.append(next_obs)
@@ -143,6 +146,7 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
                     G,
                     state_queue[-1],
                     dones_queue[-1],
+                    is_expert_queue[0]
                 ))
                 already_sent = True
             if done:
@@ -155,12 +159,14 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
                         action_queue[k],
                         G,
                         state_queue[-1],
-                        True
+                        True,
+                        is_expert_queue[k]
                     ))
                 state_queue.clear()
                 action_queue.clear()
                 reward_queue.clear()
                 dones_queue.clear()
+                is_expert_queue.clear()
 
             obs = env.reset(options={'idx_year': reset_id})[0] if done else next_obs
             res_q.put({'transitions': transitions_to_send, 'observation': obs})
@@ -171,6 +177,7 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
             action_queue.clear()
             reward_queue.clear()
             dones_queue.clear()
+            is_expert_queue.clear()
             res_q.put(obs)
 
         elif cmd == "exit":
@@ -236,7 +243,7 @@ class SAC:
         self.use_bc = False
         self.expert_actions_controller = 0.9999
         self.expert_actions_prob_init = 0.5
-
+        self.bc_weight = 0.1
         self._init_hyperparameters(hyperparameters)
 
         if self.ga_policy:
@@ -251,6 +258,8 @@ class SAC:
             self.model_type += '_richards'
         if self.finetune:
             self.model_type += '_ft'
+        if self.use_bc:
+            self.model_type += '_bc'
 
         self.action_dim = 0
         action_type = ''
@@ -342,7 +351,7 @@ class SAC:
             return None, None, None
 
         # Sample from replay buffer
-        obs, actions, rewards, next_obs, dones = self.replay_buffer.sample(self.batch_size)
+        obs, actions, rewards, next_obs, dones, expert_acts = self.replay_buffer.sample(self.batch_size)
         dones = dones.float()
         # Update critic
         with torch.no_grad():
@@ -380,13 +389,31 @@ class SAC:
 
         # Update actor
         if self.discrete:
-            probs = torch.softmax(self.actor(obs), dim=-1)
+            logits = self.actor(obs)
+            probs = torch.softmax(logits, dim=-1)
             log_probs = torch.log(probs + 1e-8)
             q1, q2 = self.critic(obs)
             q = torch.min(q1, q2)
             # Actor loss: E[alpha * log pi - Q]
             actor_loss = (probs * (self.alpha * log_probs - q)).sum(-1).mean()
             entropy = -(probs * log_probs).sum(-1).mean()
+
+            bc_loss = torch.tensor(0.0, device=obs.device)
+
+            if self.use_bc:
+                expert_actions = get_ga_actions(self.ga_policy, obs, self.action_dim, self.action_space_type, self.days_to_irr)
+                expert_actions = torch.as_tensor(
+                    expert_actions, device=obs.device, dtype=torch.long
+                )
+
+                # Option 2 (better): only apply BC on expert-generated transitions
+                # if batch contains a boolean mask `is_expert`
+                mask = expert_acts.bool()
+                if mask.any():
+                    bc_loss = torch.nn.functional.cross_entropy(logits[mask], expert_actions[mask])
+
+            # Final actor loss
+            actor_loss = actor_loss + self.bc_weight * bc_loss
         else:
             action_new, log_prob_new = self.actor.sample(obs)
             q1_new, q2_new = self.critic(obs, action_new)
@@ -478,7 +505,7 @@ class SAC:
         val_rewards = []
         test_results = {}
 
-        if self.parallel:
+        if self.parallel and not sys.platform.startswith('win'):
             params = []
             for i, _num in enumerate(without_replacement):
                 params.append((self.test_envs[i], self.actor, _num, self.seed + i))
@@ -543,20 +570,24 @@ class SAC:
                 # Random action during initial exploration
                 if self.discrete:
                     actions = [self.train_envs[i].action_space.sample() for i in range(len(self.train_envs))]
+                    is_expert_action = [False] * len(self.train_envs)
                 else:
                     actions = [np.random.uniform(0, 1, size=self.action_dim) for i in range(len(self.train_envs))]
+                    is_expert_action = [False] * len(obs)
                 log_prob = 0
             else:
                 if self.use_bc and expert_actions_prob > random.random():
-                    actions = get_ga_actions(self.ga_policy, obs, self.action_dim, self.action_space_type, self.days_to_irr)
+                    actions = get_ga_actions(self.ga_policy, obs, self.action_dim, self.action_space_type, self.days_to_irr).cpu().numpy()
+                    is_expert_action = [True] * len(obs)
                 else:
                     actions, log_prob = self.select_action(obs)
+                    is_expert_action = [False] * len(obs)
 
             # if self.counter % self.validate_step == 0:
             #     self.validate()
 
-            for (_, cmd_q, _), action, reset_id in zip(processes, actions, without_replacement):
-                cmd_q.put(("step", action, reset_id))
+            for (_, cmd_q, _), action, is_expert_flag, reset_id in zip(processes, actions, is_expert_action, without_replacement):
+                cmd_q.put(("step", action, is_expert_flag, reset_id))
             obs = []
             for _, _, res_q in processes:
                 obj = res_q.get()
@@ -566,7 +597,7 @@ class SAC:
                 added_reward = False
                 for transition in batch:
                     self.replay_buffer.add(state=transition[0], action=transition[1], reward=transition[2],
-                                next_state=transition[3], done=transition[4])
+                                next_state=transition[3], done=transition[4], is_expert=transition[5])
                     if not added_reward and transition[4]:
                         added_reward = True
                         episode_rewards.append(transition[2])

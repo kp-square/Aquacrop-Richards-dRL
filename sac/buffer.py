@@ -23,17 +23,19 @@ class ReplayBuffer:
         self.actions = torch.zeros((self.buffer_size,), dtype=action_dtype, device=self.device)
         self.rewards = torch.zeros((self.buffer_size,), dtype=reward_dtype, device=self.device)
         self.dones = torch.zeros((self.buffer_size,), dtype=done_dtype, device=self.device)
+        self.expert_action = torch.zeros((self.buffer_size,), dtype=done_dtype, device=self.device)
 
         self.length = 0
         self.pos = 0
 
-    def add(self, state, action, reward, next_state, done):
+    def add(self, state, action, reward, next_state, done, is_expert):
         # convert inputs to tensors on the same device (do not change dtype here)
         s_t = torch.as_tensor(state, device=self.device)
         ns_t = torch.as_tensor(next_state, device=self.device)
         a_t = torch.as_tensor(action, device=self.device)
         r_t = torch.as_tensor(reward, device=self.device)
         d_t = torch.as_tensor(done, device=self.device)
+        ex_t = torch.as_tensor(is_expert, device=self.device)
 
         # ensure shapes match — copy_ raises a helpful error if shapes mismatch
         self.states[self.pos].copy_(s_t)
@@ -47,6 +49,7 @@ class ReplayBuffer:
 
         self.rewards[self.pos] = r_t
         self.dones[self.pos] = d_t
+        self.expert_action[self.pos] = ex_t
 
         # update counters (only once)
         self.pos = (self.pos + 1) % self.buffer_size
@@ -65,6 +68,7 @@ class ReplayBuffer:
             self.rewards[idx],
             self.next_states[idx],
             self.dones[idx],
+            self.expert_action[idx]
         )
 
     def __len__(self):

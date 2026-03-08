@@ -1,4 +1,5 @@
 import gymnasium as gym
+import sys
 import time
 import numpy as np
 from torch.optim import Adam
@@ -118,6 +119,7 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
 
     state_queue = deque(maxlen=td_step+1)
     action_queue = deque(maxlen=td_step)
+    is_expert_queue = deque(maxlen=td_step)
     reward_queue = deque(maxlen=td_step)
     dones_queue = deque(maxlen=td_step)
     while True:
@@ -125,13 +127,17 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
 
         if cmd == "step":
             transitions_to_send = []
-            action = data
+            if isinstance(data, tuple):
+                action, is_expert = data
+            else:
+                action, is_expert = data, False
             next_obs, reward, terminated, truncated, info = env.step(action)
             done = terminated or truncated
 
             if len(state_queue) == 0:
                 state_queue.append(obs)
             action_queue.append(action)
+            is_expert_queue.append(is_expert)
             reward_queue.append(reward)
             dones_queue.append(done)
             state_queue.append(next_obs)
@@ -146,6 +152,7 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
                     G,
                     state_queue[-1],
                     dones_queue[-1],
+                    is_expert_queue[0],
                 ))
                 already_sent = True
             if done:
@@ -158,10 +165,12 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
                         action_queue[k],
                         G,
                         state_queue[-1],
-                        True
+                        True,
+                        is_expert_queue[k],
                     ))
                 state_queue.clear()
                 action_queue.clear()
+                is_expert_queue.clear()
                 reward_queue.clear()
                 dones_queue.clear()
             
@@ -172,6 +181,7 @@ def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
             obs, _ = env.reset(options={'idx_year': reset_id})
             state_queue.clear()
             action_queue.clear()
+            is_expert_queue.clear()
             reward_queue.clear()
             dones_queue.clear()
             res_q.put(obs)
@@ -236,11 +246,17 @@ class DQN:
         self.train_time_steps = 300_000
         self.ga_policy = []
         self.use_bc = False
+        self.margin_delta = 0.8
+        self.lambda_bc = 1.0
         self.expert_actions_controller = 0.9999
         self.expert_actions_prob_init = 0.5
+        self.use_bc_loss = True
+        self.finetune = False
         self._init_hyperparameters(hyperparameters)
+
         if self.ga_policy:
             self.use_bc = True
+
         self.val_years = self.total_years - self.number_of_training_years
 
         self.train_envs = train_envs
@@ -251,6 +267,12 @@ class DQN:
 
         if self.use_richards:
             self.model_type += '_richards'
+
+        if self.finetune:
+            self.model_type += '_ft'
+
+        if self.use_bc:
+            self.model_type += '_bc'
 
         self.action_dim = 0
         action_type = ''
@@ -304,7 +326,7 @@ class DQN:
         val_rewards = []
         test_results = {}
 
-        if self.parallel:
+        if self.parallel and not sys.platform.startswith("win"):
             params = []
             for i, _num in enumerate(without_replacement):
                 params.append((self.test_envs[i], self.q_network, _num, self.seed + i))
@@ -366,18 +388,21 @@ class DQN:
 
             if random.random() < self.epsilon:
                 actions = np.random.randint(0, self.action_dim, size=len(obs))
+                is_expert_action = [False] * len(obs)
             else:
                 if self.use_bc and expert_actions_prob > random.random():
-                    actions = get_ga_actions(self.ga_policy, obs, self.action_dim, self.action_space_type, self.days_to_irr)
+                    actions = get_ga_actions(self.ga_policy, obs, self.action_dim, self.action_space_type, self.days_to_irr).cpu().numpy()
+                    is_expert_action = [True] * len(obs)
                 else:
                     q_values = self.q_network(torch.Tensor(obs).to(self.device))
                     actions = torch.argmax(q_values, dim=1).cpu().numpy()
+                    is_expert_action = [False] * len(obs)
 
             # if self.counter % self.validate_step == 0:
             #     self.validate()
 
-            for (_, cmd_q, _), action, reset_id in zip(processes, actions, without_replacement):
-                cmd_q.put(("step", action, reset_id))
+            for (_, cmd_q, _), action, exp_flag, reset_id in zip(processes, actions, is_expert_action, without_replacement):
+                cmd_q.put(("step", (action, exp_flag), reset_id))
             obs = []
             for _, _, res_q in processes:
                 obj = res_q.get()
@@ -387,7 +412,8 @@ class DQN:
                 added_reward = False
                 for transition in batch:
                     self.rb.add(state=transition[0], action=transition[1], reward=transition[2],
-                                next_state=transition[3], done=transition[4])
+                                next_state=transition[3], done=transition[4],
+                                is_expert=transition[5] if self.use_bc else False)
                     if not added_reward and transition[4]:
                         added_reward = True
                         episode_rewards.append(transition[2])
@@ -406,8 +432,22 @@ class DQN:
                         target_q = q_values_from_target.gather(1, best_actions.unsqueeze(1)).squeeze()
                         td_target = data['reward'] + (self.gamma ** self.n_step_td) * target_q * (1 - data['done'].float())
 
-                    old_val = self.q_network(data['state']).gather(1, data['action'].unsqueeze(1)).squeeze()
-                    loss = torch.nn.MSELoss()(old_val, td_target)
+                    q_all = self.q_network(data['state'])
+                    old_val = q_all.gather(1, data['action'].unsqueeze(1)).squeeze()
+                    #td_loss = torch.nn.MSELoss()(old_val, td_target)
+                    td_loss = torch.nn.HuberLoss(delta=1.0)(old_val, td_target)
+                    loss = td_loss
+                    if self.use_bc and self.use_bc_loss:
+                        is_expert = data['is_expert']
+                        if is_expert.any():
+                            q_exp = q_all[is_expert]
+                            a_exp = data['action'][is_expert]
+                            q_expert = q_exp.gather(1, a_exp.unsqueeze(1)).squeeze(1)
+                            margin = torch.full_like(q_exp, self.margin_delta)
+                            margin.scatter_(1, a_exp.unsqueeze(1), 0.0)
+                            max_other = (q_exp + margin).max(dim=1).values
+                            bc_loss = (max_other - q_expert).mean()
+                            loss = td_loss + self.lambda_bc * bc_loss
 
                     self.optimizer.zero_grad()
                     loss.backward()

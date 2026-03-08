@@ -122,7 +122,7 @@ if __name__ == '__main__':
     # mode, actor_model, critic_model, seed
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--qnet_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=78)
+    parser.add_argument("--seed", type=int, required=False, default=81)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
@@ -148,7 +148,7 @@ if __name__ == '__main__':
     parser.add_argument("--n_step_td", type=int, required=False, default=60)
     parser.add_argument("--buffer_size", type=int, required=False, default=100000)
     parser.add_argument("--normalize_reward", type=str_to_bool, required=False, metavar='{true/false}', default=True)
-    parser.add_argument("--ga_policy_path", type=str, required=False, default='101_d3_de_best_policy.json')
+    parser.add_argument("--ga_policy_path", type=str, required=False, default='')
     parser.add_argument("--expert_actions_controller", type=float, required=False, default=0.9999)
     parser.add_argument("--expert_actions_prob_init", type=float, required=False, default=0.5)
     args = parser.parse_args()

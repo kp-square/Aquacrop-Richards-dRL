@@ -10,10 +10,31 @@ from datetime import datetime, timedelta
 import json
 import optuna
 from collections import deque
-from .buffer import ReplayBuffer
+from buffer import ReplayBuffer
 
 ctx = get_context('spawn')
 import multiprocessing as mp
+
+def get_ga_actions(policy, observations, action_dim, action_type, decision_gap):
+    """Get action from GA threshold policy."""
+    actions = []
+    for obs in observations:
+        growth_stage_idx = obs[9:13].tolist().index(1)
+        next_week_rain_norm = obs[13:13+decision_gap].sum() / decision_gap
+        soil_moisture_depletion = obs[0]
+
+        min_val = 0 if action_type == 'Discrete' else 0.01
+
+        if soil_moisture_depletion > policy[growth_stage_idx] and next_week_rain_norm < policy[growth_stage_idx + 4]:
+            if action_type == 'Discrete':
+                actions.append(action_dim - 1)  # Irrigate max value
+            else:
+                actions.append(0.99)
+        else:
+            actions.append(min_val)  # Do not irrigate
+    if action_type == 'Box':
+        return torch.tensor(actions, dtype=torch.float).reshape(-1,1)
+    return torch.tensor(actions, dtype=torch.float)
 
 
 def validate_results(env, actor, num, seed, use_base_policy=False):
@@ -211,8 +232,15 @@ class SAC:
         self.seed = 42
         self.days_to_irr = 7
         self.n_step_td = 1
+        self.ga_policy = []
+        self.use_bc = False
+        self.expert_actions_controller = 0.9999
+        self.expert_actions_prob_init = 0.5
 
         self._init_hyperparameters(hyperparameters)
+
+        if self.ga_policy:
+            self.use_bc = True
 
         self.val_years = self.total_years - self.number_of_training_years
         self.train_envs = train_envs
@@ -492,6 +520,9 @@ class SAC:
         best_validation_reward = -float('inf')
         episode_count = 0
 
+        # For behavioral cloning
+        expert_actions_prob = self.expert_actions_prob_init
+
         names = [f"env_{i + 1}" for i in range(len(self.train_envs))]
         processes, procs = setup_workers(self.train_envs, names, self.n_step_td, self.gamma)
 
@@ -516,7 +547,10 @@ class SAC:
                     actions = [np.random.uniform(0, 1, size=self.action_dim) for i in range(len(self.train_envs))]
                 log_prob = 0
             else:
-                actions, log_prob = self.select_action(obs)
+                if self.use_bc and expert_actions_prob > random.random():
+                    actions = get_ga_actions(self.ga_policy, obs, self.action_dim, self.action_space_type, self.days_to_irr)
+                else:
+                    actions, log_prob = self.select_action(obs)
 
             # if self.counter % self.validate_step == 0:
             #     self.validate()
@@ -554,6 +588,8 @@ class SAC:
 
                 self.counter += 1
                 self.logger['iterations_so_far'] = self.counter
+
+                expert_actions_prob = self.expert_actions_prob_init * self.expert_actions_controller ** self.counter
 
                 # Validation and logging
                 if self.log_results and self.counter % self.episode_length == 0:

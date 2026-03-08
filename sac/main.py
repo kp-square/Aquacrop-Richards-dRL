@@ -1,6 +1,6 @@
-from .sac import SAC
-from .sac_p import SAC as SAC_P
-from .network import GaussianActor, DiscreteActor, SoftQNetwork, DiscreteQNetwork
+from sac import SAC
+from sac_p import SAC as SAC_P
+from network import GaussianActor, DiscreteActor, SoftQNetwork, DiscreteQNetwork
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -8,7 +8,7 @@ from aquacrop.aquacrop.utils import prepare_weather, get_filepath
 import argparse
 import gymnasium as gym
 import optuna
-import numpy as np
+import json
 
 
 def str_to_bool(value: str) -> bool:
@@ -163,6 +163,13 @@ def test(train_envs, hyperparameters, actor_model):
     model.validate(log_results=True)
 
 
+def get_ga_policy(policy_path):
+    with open(policy_path, 'r') as f:
+        ga_results = json.load(f)
+    policy = ga_results['best_policy']
+    return policy
+
+
 def main(args):
     hyperparameters = {
         'train_time_steps': args.train_time_steps,
@@ -187,7 +194,9 @@ def main(args):
         'log_results': args.log_results,
         'alpha': args.alpha,
         'n_step_td': args.n_step_td,
-        'updates_per_step': args.updates_per_step
+        'updates_per_step': args.updates_per_step,
+        'expert_actions_prob_init': args.expert_actions_prob_init,
+        'expert_actions_controller': args.expert_actions_controller
     }
 
     use_richards = args.use_richards
@@ -210,6 +219,10 @@ def main(args):
     config['normalize_reward'] = args.normalize_reward
     config['use_intermediate_reward'] = args.use_intermediate_reward
 
+    if args.ga_policy_path:
+        hyperparameters["ga_policy"] = get_ga_policy(args.ga_policy_path)
+        hyperparameters["use_behavior_cloning"] = True
+
     print("Creating AquaCrop environment...")
     train_envs = []
     test_envs = []
@@ -231,7 +244,7 @@ if __name__ == '__main__':
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--actor_model", type=str, required=False, default='')
     parser.add_argument("--critic_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=64)
+    parser.add_argument("--seed", type=int, required=False, default=66)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
@@ -244,11 +257,11 @@ if __name__ == '__main__':
     parser.add_argument("--batch_size", type=int, required=False, default=256)
     parser.add_argument("--buffer_size", type=int, required=False, default=100000)
     parser.add_argument("--learning_starts", type=int, required=False, default=1000)
-    parser.add_argument("--days_to_irr", type=int, required=False, default=7)
+    parser.add_argument("--days_to_irr", type=int, required=False, default=3)
     parser.add_argument("--gamma", type=float, required=False, default=0.9995)
     parser.add_argument("--tau", type=float, required=False, default=0.005)
     parser.add_argument("--finetune", type=str_to_bool, required=False, default=False)
-    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=16)
+    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=8)
     parser.add_argument("--auto_entropy_tuning", type=str_to_bool, required=False, default=True)
     parser.add_argument("--actor_lr", type=float, required=False, default=3e-4)
     parser.add_argument("--critic_lr", type=float, required=False, default=3e-4)
@@ -257,6 +270,9 @@ if __name__ == '__main__':
     parser.add_argument("--use_intermediate_reward", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--n_step_td", type=int, required=False, default=10)
     parser.add_argument("--updates_per_step", type=int, required=False, default=2)
+    parser.add_argument("--ga_policy_path", type=str, required=False, default='')
+    parser.add_argument("--expert_actions_controller", type=float, required=False, default=0.9999)
+    parser.add_argument("--expert_actions_prob_init", type=float, required=False, default=0.5)
     args = parser.parse_args()
 
     if not args.optimize:

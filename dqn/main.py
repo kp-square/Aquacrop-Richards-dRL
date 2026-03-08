@@ -1,10 +1,11 @@
-from .dqn import DQN
-from .dqn_p import DQN as DQN_P
-from .network import QNetwork
+from dqn import DQN
+from dqn_p import DQN as DQN_P
+from network import QNetwork
 import torch
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
 import argparse
+import json
 
 
 def str_to_bool(value: str) -> bool:
@@ -36,6 +37,13 @@ def train(train_envs, test_envs, hyperparameters, qnet_model):
     model.learn(total_time_steps=hyperparameters['train_time_steps'])
 
 
+def get_ga_policy(policy_path):
+    with open(policy_path, 'r') as f:
+        ga_results = json.load(f)
+    policy = ga_results['best_policy']
+    return policy
+
+
 def main(args):
     if args.n_step_td < 1:
         raise ValueError("--n_step_td must be >= 1")
@@ -64,7 +72,9 @@ def main(args):
         'parallel': args.parallel,
         'days_to_irr': args.days_to_irr,
         'log_results': args.log_results,
-        'buffer_size': args.buffer_size
+        'buffer_size': args.buffer_size,
+        'expert_actions_prob_init': args.expert_actions_prob_init,
+        'expert_actions_controller': args.expert_actions_controller
     }
 
     use_richards = args.use_richards
@@ -85,6 +95,10 @@ def main(args):
     config['action_set'] = action_set
     config['days_to_irr'] = args.days_to_irr
     config['normalize_reward'] = args.normalize_reward
+
+    if args.ga_policy_path:
+        hyperparameters["ga_policy"] = get_ga_policy(args.ga_policy_path)
+        hyperparameters["use_behavior_cloning"] = True
 
     print("Creating AquaCrop environment...")
     train_envs = []
@@ -108,31 +122,34 @@ if __name__ == '__main__':
     # mode, actor_model, critic_model, seed
     parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--qnet_model", type=str, required=False, default='')
-    parser.add_argument("--seed", type=int, required=False, default=75)
+    parser.add_argument("--seed", type=int, required=False, default=78)
     parser.add_argument("--use_richards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
-    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--parallel", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--log_results", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     parser.add_argument("--action_set", type=str, required=False, default='binary')
-    parser.add_argument("--train_time_steps", type=int, required=False, default=20_000)
+    parser.add_argument("--train_time_steps", type=int, required=False, default=40_000)
     parser.add_argument("--train_envs_per_batch", type=int, required=False, default=16)
     parser.add_argument("--val_envs_n", type=int, required=False, default=5)
     parser.add_argument("--number_of_training_years", type=int, required=False, default=16)
     parser.add_argument("--total_years", type=int, required=False, default=21)
     parser.add_argument("--batch_size", type=int, required=False, default=128)
-    parser.add_argument("--days_to_irr", type=int, required=False, default=7)
+    parser.add_argument("--days_to_irr", type=int, required=False, default=3)
     parser.add_argument("--start_time_steps", type=int, required=False, default=1000)
     parser.add_argument("--train_frequency", type=int, required=False, default=16)
     parser.add_argument("--target_network_frequency", type=int, required=False, default=1)
     parser.add_argument("--save_freq", type=int, required=False, default=10)
-    parser.add_argument("--gamma", type=float, required=False, default=1.0)
+    parser.add_argument("--gamma", type=float, required=False, default=0.999)
     parser.add_argument("--start_epsilon", type=float, required=False, default=1.0)
-    parser.add_argument("--end_epsilon", type=float, required=False, default=0.02)
-    parser.add_argument("--exploration_fraction", type=float, required=False, default=0.5)
+    parser.add_argument("--end_epsilon", type=float, required=False, default=0.25)
+    parser.add_argument("--exploration_fraction", type=float, required=False, default=0.8)
     parser.add_argument("--tau", type=float, required=False, default=0.005)
-    parser.add_argument("--lr", type=float, required=False, default=1.0e-03)
+    parser.add_argument("--lr", type=float, required=False, default=1.0e-04)
     parser.add_argument("--max_grad_norm", type=float, required=False, default=0.5)
-    parser.add_argument("--n_step_td", type=int, required=False, default=10)
+    parser.add_argument("--n_step_td", type=int, required=False, default=60)
     parser.add_argument("--buffer_size", type=int, required=False, default=100000)
     parser.add_argument("--normalize_reward", type=str_to_bool, required=False, metavar='{true/false}', default=True)
+    parser.add_argument("--ga_policy_path", type=str, required=False, default='101_d3_de_best_policy.json')
+    parser.add_argument("--expert_actions_controller", type=float, required=False, default=0.9999)
+    parser.add_argument("--expert_actions_prob_init", type=float, required=False, default=0.5)
     args = parser.parse_args()
     main(args)

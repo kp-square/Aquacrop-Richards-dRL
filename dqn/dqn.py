@@ -7,7 +7,7 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 from multiprocessing import get_context
-from .buffer import ReplayBuffer
+from buffer import ReplayBuffer
 from datetime import datetime, timedelta
 import json
 from torch.optim.lr_scheduler import ExponentialLR

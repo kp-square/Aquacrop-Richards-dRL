@@ -1,5 +1,5 @@
-from .ppo import PPO
-from .network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
+from ppo import PPO
+from network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -21,7 +21,6 @@ def str_to_bool(value: str) -> bool:
         return False
     else:
         raise argparse.ArgumentTypeError(f"'{value}' is not a valid boolean value. Use 'true' or 'false'.")
-
 
 def objective(trial, args, envs):
     print(f"\n--- Starting Trial {trial.number} ---")
@@ -185,7 +184,9 @@ def main(args):
         'days_to_irr': args.days_to_irr,
         'finetune': args.finetune,
         'log_results': args.log_results,
-        'normalize_rewards': args.normalize_rewards
+        'normalize_rewards': args.normalize_rewards,
+        'expert_actions_prob_init': args.expert_actions_prob_init,
+        'expert_actions_controller': args.expert_actions_controller
     }
 
     use_richards = args.use_richards
@@ -239,20 +240,22 @@ if __name__ == '__main__':
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--year", type=int, required=False, default=0)
-    parser.add_argument("--train_time_steps", type=int, required=False, default=50_000)
+    parser.add_argument("--train_time_steps", type=int, required=False, default=40_000)
     parser.add_argument("--batch_size", type=int, required=False, default=64)
-    parser.add_argument("--days_to_irr", type=int, required=False, default=7)
-    parser.add_argument("--gamma", type=float, required=False, default=0.99)
-    parser.add_argument("--gae_lambda", type=float, required=False, default=0.98)
+    parser.add_argument("--days_to_irr", type=int, required=False, default=3)
+    parser.add_argument("--gamma", type=float, required=False, default=0.999)
+    parser.add_argument("--gae_lambda", type=float, required=False, default=1.0)
     parser.add_argument("--finetune", type=str_to_bool, required=False, default=False)
     parser.add_argument("--ga_policy_path", type=str, required=False, default='')
-    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=32)
-    parser.add_argument("--update_epochs", type=int, required=False, default=15)
-    parser.add_argument("--ent_coef", type=float, required=False, default=0.05)
+    parser.add_argument("--train_envs_per_batch", type=int, required=False, default=8)
+    parser.add_argument("--update_epochs", type=int, required=False, default=10)
+    parser.add_argument("--ent_coef", type=float, required=False, default=0.02)
     parser.add_argument("--clip", type=float, required=False, default=0.2)
-    parser.add_argument("--actor_lr", type=float, required=False, default=4.5e-4)
-    parser.add_argument("--critic_lr", type=float, required=False, default=1.0e-3)
+    parser.add_argument("--actor_lr", type=float, required=False, default=2.5e-4)
+    parser.add_argument("--critic_lr", type=float, required=False, default=6.8e-3)
     parser.add_argument("--normalize_rewards", type=str_to_bool, required=False, metavar='{true/false}', default=False)
+    parser.add_argument("--expert_actions_controller", type=float, required=False, default=0.9999)
+    parser.add_argument("--expert_actions_prob_init", type=float, required=False, default=0.5)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

@@ -128,12 +128,12 @@ def val_worker_unpacker(params):
     return validate_results(*params)
 
 
-def get_ga_actions(policy, observations, action_dim, action_type):
+def get_ga_actions(policy, observations, action_dim, action_type, decision_gap):
     """Get action from GA threshold policy."""
     actions = []
     for obs in observations:
         growth_stage_idx = obs[9:13].tolist().index(1)
-        next_week_rain_norm = obs[13:20].sum() / 7
+        next_week_rain_norm = obs[13:13+decision_gap].sum() / decision_gap
         soil_moisture_depletion = obs[0]
 
         min_val = 0 if action_type == 'Discrete' else 0.01
@@ -174,6 +174,8 @@ class PPO:
         self.ga_policy = []
         self.use_behavior_cloning = False
         self.normalize_rewards = False
+        self.expert_actions_controller = 0.9999
+        self.expert_actions_prob_init = 0.5
         self._init_hyperparameters(hyperparameters)
 
         self.val_years = self.total_years - self.number_of_training_years
@@ -190,7 +192,6 @@ class PPO:
             self.model_type += '_bc'
 
         self.action_dim = 0
-        action_type = ''
 
         self.obs_dim = train_envs[0].observation_space.shape[0]
         if type(train_envs[0].action_space) is gym.spaces.Box:
@@ -441,8 +442,8 @@ class PPO:
 
         best_validation_reward = float('-inf')
         self.validate(log_results=False)
-        
-        bc_loss = torch.tensor(0.0)
+
+        bc_prob = self.expert_actions_prob_init
         # Training Loop
         while time_steps_so_far < total_time_steps:
             self.actor.eval()
@@ -505,14 +506,15 @@ class PPO:
                     mb_adv = advantages[batch_idx]
                     mb_targets = targets[batch_idx]
 
-                    if self.use_behavior_cloning and time_steps_so_far > bc_warmup_timesteps:
+                    bc_loss = torch.tensor(0.0)
+
+                    if self.use_behavior_cloning and time_steps_so_far > bc_warmup_timesteps and bc_prob > random.random():
                         #if time_steps_so_far % 2 == 0:
-                        expert_acts = get_ga_actions(self.ga_policy, mb_obs, self.action_dim, self.action_space_type)
+                        expert_acts = get_ga_actions(self.ga_policy, mb_obs, self.action_dim, self.action_space_type, self.days_to_irr)
                         _, ga_log_probs, _, dist = self.evaluate(mb_obs, expert_acts)
                         logits = dist.logits
                         criterion = torch.nn.CrossEntropyLoss(label_smoothing=0.30)
                         bc_loss = criterion(logits, expert_acts.long()) * bc_weight
-                
 
                     critic_values, curr_log_probs, entropy, _ = self.evaluate(mb_obs, mb_acts)
                     log_ratios = curr_log_probs - mb_log_probs
@@ -569,6 +571,7 @@ class PPO:
 
             actor_sch.step()
             critic_sch.step()
+            bc_prob = self.expert_actions_prob_init * self.expert_actions_controller ** self.counter
             if iterations_so_far % 2 == 0:
                 self.validate(log_results=False)
 

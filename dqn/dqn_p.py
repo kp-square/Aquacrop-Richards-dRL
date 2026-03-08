@@ -7,7 +7,7 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 from multiprocessing import get_context
-from .buffer import ReplayBuffer
+from buffer import ReplayBuffer
 from datetime import datetime, timedelta
 import json
 from torch.optim.lr_scheduler import ExponentialLR
@@ -89,6 +89,28 @@ def worker_unpacker(params):
 def linear_schedule(start_e: float, end_e: float, duration: int, t: int):
     slope = (end_e - start_e) / duration
     return max(slope * t + start_e, end_e)
+
+
+def get_ga_actions(policy, observations, action_dim, action_type, decision_gap):
+    """Get action from GA threshold policy."""
+    actions = []
+    for obs in observations:
+        growth_stage_idx = obs[9:13].tolist().index(1)
+        next_week_rain_norm = obs[13:13+decision_gap].sum() / decision_gap
+        soil_moisture_depletion = obs[0]
+
+        min_val = 0 if action_type == 'Discrete' else 0.01
+
+        if soil_moisture_depletion > policy[growth_stage_idx] and next_week_rain_norm < policy[growth_stage_idx + 4]:
+            if action_type == 'Discrete':
+                actions.append(action_dim - 1)  # Irrigate max value
+            else:
+                actions.append(0.99)
+        else:
+            actions.append(min_val)  # Do not irrigate
+    if action_type == 'Box':
+        return torch.tensor(actions, dtype=torch.float).reshape(-1,1)
+    return torch.tensor(actions, dtype=torch.float)
 
 
 def env_worker(env_id, td_step, gamma, env, cmd_q, res_q):
@@ -212,8 +234,13 @@ class DQN:
         self.days_to_irr = 7
         self.buffer_size = 100000
         self.train_time_steps = 300_000
+        self.ga_policy = []
+        self.use_bc = False
+        self.expert_actions_controller = 0.9999
+        self.expert_actions_prob_init = 0.5
         self._init_hyperparameters(hyperparameters)
-
+        if self.ga_policy:
+            self.use_bc = True
         self.val_years = self.total_years - self.number_of_training_years
 
         self.train_envs = train_envs
@@ -313,6 +340,8 @@ class DQN:
         episode_rewards = deque(maxlen=48)
         obs = []
 
+        expert_actions_prob = self.expert_actions_prob_init
+
         self.validate()
         best_val_reward= -float('inf')
         
@@ -338,8 +367,11 @@ class DQN:
             if random.random() < self.epsilon:
                 actions = np.random.randint(0, self.action_dim, size=len(obs))
             else:
-                q_values = self.q_network(torch.Tensor(obs).to(self.device))
-                actions = torch.argmax(q_values, dim=1).cpu().numpy()
+                if self.use_bc and expert_actions_prob > random.random():
+                    actions = get_ga_actions(self.ga_policy, obs, self.action_dim, self.action_space_type, self.days_to_irr)
+                else:
+                    q_values = self.q_network(torch.Tensor(obs).to(self.device))
+                    actions = torch.argmax(q_values, dim=1).cpu().numpy()
 
             # if self.counter % self.validate_step == 0:
             #     self.validate()
@@ -391,7 +423,7 @@ class DQN:
                     self.logger['epsilon'] = self.epsilon
 
                 self.counter += 1
-
+                expert_actions_prob = self.expert_actions_prob_init * self.expert_actions_controller ** self.counter
                 if self.log_results and self.counter % self.episode_length == 0:
                     self._log_summary()
 

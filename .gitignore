@@ -16,3 +16,5 @@ logs/
 *.json
 *.pth
 *.err
+*.txt
+*.json

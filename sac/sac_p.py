@@ -8,6 +8,7 @@ from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from datetime import datetime, timedelta
 import json
+from torch.optim.lr_scheduler import ExponentialLR
 import optuna
 from collections import deque
 from .buffer import ReplayBuffer
@@ -244,6 +245,7 @@ class SAC:
         self.expert_actions_controller = 0.9999
         self.expert_actions_prob_init = 0.5
         self.bc_weight = 0.1
+        self.entropy_weight = 0.78
         self._init_hyperparameters(hyperparameters)
 
         if self.ga_policy:
@@ -295,14 +297,20 @@ class SAC:
         self.critic_target.load_state_dict(self.critic.state_dict())
 
         # Optimizers
-        self.actor_optim = AdamW(self.actor.parameters(), lr=self.lr, weight_decay=0.01)
-        self.critic_optim = AdamW(self.critic.parameters(), lr=self.critic_lr, weight_decay=0.01)
+        self.actor_optim = AdamW(self.actor.parameters(), lr=self.lr, weight_decay=0.001)
+        self.critic_optim = AdamW(self.critic.parameters(), lr=self.critic_lr, weight_decay=0.001)
+
+        self.scheduler_actor = ExponentialLR(self.actor_optim, gamma=0.9995)
+        self.scheduler_critic = ExponentialLR(self.critic_optim, gamma=0.9995)
+
+        with open(self.log_file_path, 'w') as f:
+            f.write(str(hyperparameters))
 
         # Automatic entropy tuning
         if self.auto_entropy_tuning:
             if self.discrete:
                 # For discrete, target entropy is -log(1/|A|) * ratio
-                self.target_entropy = - 0.78 * np.log(1.0 / self.action_dim)
+                self.target_entropy = - self.entropy_weight * np.log(1.0 / self.action_dim)
             else:
                 # For continuous, target entropy is -dim(A)
                 self.target_entropy = -self.action_dim
@@ -619,6 +627,10 @@ class SAC:
 
                 self.counter += 1
                 self.logger['iterations_so_far'] = self.counter
+
+                if self.counter % 200 == 0:
+                    self.scheduler_actor.step()
+                    self.scheduler_critic.step()
 
                 expert_actions_prob = self.expert_actions_prob_init * self.expert_actions_controller ** self.counter
 

@@ -231,6 +231,7 @@ class PPO:
         self.expert_actions_prob_init = 0.5
         self.bc_lambda_1 = 0.1
         self.bc_lambda_2 = 0.995
+        self.mode = 'train'
 
         self._init_hyperparameters(hyperparameters)
 
@@ -267,8 +268,9 @@ class PPO:
         self.log_file_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_training_log.txt'
         self.result_file_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_test_results.json'
 
-        with open(self.log_file_path, 'w') as f:
-            f.write(str(hyperparameters))
+        if self.mode == 'train':
+            with open(self.log_file_path, 'w') as f:
+                f.write(str(hyperparameters))
             
         self.action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
         self.actor = policy_class(self.obs_dim, self.action_dim)  # predicts action probability
@@ -783,7 +785,7 @@ class PPO:
         self.days_to_irr = 7  # default irrigation interval
 
         for param, val in hyperparameters.items():
-            exec('self.' + param + ' = ' + str(val))
+            setattr(self, param, val)
 
         if self.seed is not None:
             assert (type(self.seed) is int)

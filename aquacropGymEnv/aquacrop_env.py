@@ -248,7 +248,7 @@ class AquaCropEnv(gym.Env):
         self.tsteps = 0
         self.action_depths = []
         if self.observation_set in ['default', ]:
-            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(3 + 6 + 4 + self.days_to_irr * 2, ), dtype=np.float32)
+            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(3 + 1 + 4 + self.days_to_irr * 2, ), dtype=np.float32)
 
         if self.action_set == 'smt4':
             self.action_space = spaces.Box(low=-1., high=1., shape=(4,), dtype=np.float32)
@@ -463,7 +463,7 @@ class AquaCropEnv(gym.Env):
                 InitCond.canopy_cover # canopy cover
             ]
             +
-            [_ for _ in positional_code(InitCond.dap)]
+            [InitCond.dap/164] #[_ for _ in positional_code(InitCond.dap)]
             +
             [_ for _ in gs_1h]
             +

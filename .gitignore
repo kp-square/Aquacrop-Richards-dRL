@@ -18,3 +18,6 @@ logs/
 *.err
 *.txt
 *.json
+dqn_exp/
+ppo_exp/
+sac_exp/

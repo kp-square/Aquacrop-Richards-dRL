@@ -188,7 +188,8 @@ def main(args):
         'expert_actions_prob_init': args.expert_actions_prob_init,
         'expert_actions_controller': args.expert_actions_controller,
         'bc_lambda_1': args.bc_lambda_1,
-        'bc_lambda_2': args.bc_lambda_2
+        'bc_lambda_2': args.bc_lambda_2,
+        'mode': args.mode
     }
 
     use_richards = args.use_richards

@@ -293,6 +293,9 @@ class DQN:
         self.log_path = f"./dqn_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_training_log.txt"
         self.result_file_path = f'./dqn_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_test_results.json'
 
+        with open(self.log_path, 'w') as f:
+            f.write(str(hyperparameters))
+
         self.action_space_type = 'Box' if type(train_envs[0].action_space) is gym.spaces.Box else 'Discrete'
 
         self.q_network = qnetwork(self.obs_dim, self.action_dim)  # predicts action probability

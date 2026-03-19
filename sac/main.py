@@ -196,7 +196,8 @@ def main(args):
         'n_step_td': args.n_step_td,
         'updates_per_step': args.updates_per_step,
         'expert_actions_prob_init': args.expert_actions_prob_init,
-        'expert_actions_controller': args.expert_actions_controller
+        'expert_actions_controller': args.expert_actions_controller,
+        'entropy_weight': args.entropy_weight
     }
 
     use_richards = args.use_richards
@@ -273,6 +274,7 @@ if __name__ == '__main__':
     parser.add_argument("--ga_policy_path", type=str, required=False, default='')
     parser.add_argument("--expert_actions_controller", type=float, required=False, default=0.9999)
     parser.add_argument("--expert_actions_prob_init", type=float, required=False, default=0.5)
+    parser.add_argument("--entropy_weight", type=float, required=False, default=0.3)
     args = parser.parse_args()
 
     if not args.optimize:

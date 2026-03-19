@@ -4,12 +4,13 @@ import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
+from aquacrop.simulation_script import load_field_object, define_soil_texture
 import argparse
 import gymnasium as gym
 import optuna
 import numpy as np
 import json
-
+from aquacrop.dataset.dataobjects import *
 
 def str_to_bool(value: str) -> bool:
     """Converts a string representation of truth to True or False."""
@@ -21,6 +22,20 @@ def str_to_bool(value: str) -> bool:
         return False
     else:
         raise argparse.ArgumentTypeError(f"'{value}' is not a valid boolean value. Use 'true' or 'false'.")
+
+def load_field_texture(sirp_id, treatment_id, use_richards):
+    obj = load_field_object(sirp_id, treatment_id, 2019, 'cotton')
+    if not obj:
+        raise ValueError('Field not found')
+    types, depths, sand, silt, clay = define_soil_texture(obj, use_richards)
+    texture = {
+        'soil_types': types,
+        'depths': depths,
+        'sand': sand,
+        'silt': silt,
+        'clay': clay
+    }
+    return texture
 
 def objective(trial, args, envs):
     print(f"\n--- Starting Trial {trial.number} ---")
@@ -189,7 +204,9 @@ def main(args):
         'expert_actions_controller': args.expert_actions_controller,
         'bc_lambda_1': args.bc_lambda_1,
         'bc_lambda_2': args.bc_lambda_2,
-        'mode': args.mode
+        'mode': args.mode,
+        'sirp_id': args.sirp_id,
+        'treatment_id': args.treatment_id
     }
 
     use_richards = args.use_richards
@@ -210,6 +227,7 @@ def main(args):
     config['action_set'] = action_set
     config['days_to_irr'] = args.days_to_irr
     config['normalize_reward'] = args.normalize_rewards
+    config['soil_texture'] = load_field_texture(args.sirp_id, args.treatment_id, use_richards)
 
     if args.ga_policy_path:
         hyperparameters["ga_policy"] = get_ga_policy(args.ga_policy_path)
@@ -261,6 +279,8 @@ if __name__ == '__main__':
     parser.add_argument("--expert_actions_prob_init", type=float, required=False, default=0.9)
     parser.add_argument("--bc_lambda_1", type=float, required=False, default=0.02)
     parser.add_argument("--bc_lambda_2", type=float, required=False, default=0.995)
+    parser.add_argument("--sirp_id", type=int, required=False, default=136)
+    parser.add_argument("--treatment_id", type=int, required=False, default=6)
     args = parser.parse_args()
     if not args.optimize:
         main(args)

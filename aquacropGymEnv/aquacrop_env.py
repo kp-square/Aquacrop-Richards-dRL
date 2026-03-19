@@ -231,7 +231,8 @@ class AquaCropEnv(gym.Env):
         self.crop_type = config['crop']
         self.crop = None
 
-        soil_types_d, dz, sand_d, clay_d, silt_d = discretize_soil_texture(self.soil_texture['soil_types'], self.soil_texture['depths'], self.soil_texture['sand'], self.soil_texture['silt'], self.soil_texture['clay'], self.use_richards)
+        soil_types_d, dz, sand_d, clay_d, silt_d = self.soil_texture['soil_types'], self.soil_texture['depths'], self.soil_texture['sand'], self.soil_texture['silt'], self.soil_texture['clay']
+
         soil = define_soil(soil_types_d, dz, sand_d, clay_d, silt_d)
         soil_params = get_soil_params()
         soil.horton_k_dash = soil_params['horton_k_dash']

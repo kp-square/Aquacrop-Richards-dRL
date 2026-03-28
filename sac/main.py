@@ -8,19 +8,7 @@ from aquacrop.aquacrop.utils import prepare_weather, get_filepath
 import argparse
 import gymnasium as gym
 import optuna
-import json
-
-
-def str_to_bool(value: str) -> bool:
-    """Converts a string representation of truth to True or False."""
-    if isinstance(value, bool):
-        return value
-    if value.lower() in ('yes', 'true', 't', 'y', '1'):
-        return True
-    elif value.lower() in ('no', 'false', 'f', 'n', '0'):
-        return False
-    else:
-        raise argparse.ArgumentTypeError(f"'{value}' is not a valid boolean value. Use 'true' or 'false'.")
+from utils.methods import str_to_bool, load_field_texture, get_ga_policy
 
 
 def objective(trial, args, envs):
@@ -163,13 +151,6 @@ def test(train_envs, hyperparameters, actor_model):
     model.validate(log_results=True)
 
 
-def get_ga_policy(policy_path):
-    with open(policy_path, 'r') as f:
-        ga_results = json.load(f)
-    policy = ga_results['best_policy']
-    return policy
-
-
 def main(args):
     hyperparameters = {
         'train_time_steps': args.train_time_steps,
@@ -197,7 +178,10 @@ def main(args):
         'updates_per_step': args.updates_per_step,
         'expert_actions_prob_init': args.expert_actions_prob_init,
         'expert_actions_controller': args.expert_actions_controller,
-        'entropy_weight': args.entropy_weight
+        'entropy_weight': args.entropy_weight,
+        'mode': args.mode,
+        'sirp_id': args.sirp_id,
+        'treatment_id': args.treatment_id
     }
 
     use_richards = args.use_richards
@@ -219,6 +203,7 @@ def main(args):
     config['days_to_irr'] = args.days_to_irr
     config['normalize_reward'] = args.normalize_reward
     config['use_intermediate_reward'] = args.use_intermediate_reward
+    config['soil_texture'] = load_field_texture(args.sirp_id, args.treatment_id, use_richards)
 
     if args.ga_policy_path:
         hyperparameters["ga_policy"] = get_ga_policy(args.ga_policy_path)
@@ -275,6 +260,8 @@ if __name__ == '__main__':
     parser.add_argument("--expert_actions_controller", type=float, required=False, default=0.9999)
     parser.add_argument("--expert_actions_prob_init", type=float, required=False, default=0.5)
     parser.add_argument("--entropy_weight", type=float, required=False, default=0.3)
+    parser.add_argument("--sirp_id", type=int, required=False, default=136)
+    parser.add_argument("--treatment_id", type=int, required=False, default=6)
     args = parser.parse_args()
 
     if not args.optimize:

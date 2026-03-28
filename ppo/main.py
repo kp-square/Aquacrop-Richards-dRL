@@ -4,38 +4,11 @@ import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
-from aquacrop.simulation_script import load_field_object, define_soil_texture
 import argparse
 import gymnasium as gym
 import optuna
-import numpy as np
-import json
-from aquacrop.dataset.dataobjects import *
+from utils.methods import str_to_bool, load_field_texture, get_ga_policy
 
-def str_to_bool(value: str) -> bool:
-    """Converts a string representation of truth to True or False."""
-    if isinstance(value, bool):  # If already a bool, return it
-        return value
-    if value.lower() in ('yes', 'true', 't', 'y', '1'):
-        return True
-    elif value.lower() in ('no', 'false', 'f', 'n', '0'):
-        return False
-    else:
-        raise argparse.ArgumentTypeError(f"'{value}' is not a valid boolean value. Use 'true' or 'false'.")
-
-def load_field_texture(sirp_id, treatment_id, use_richards):
-    obj = load_field_object(sirp_id, treatment_id, 2019, 'cotton')
-    if not obj:
-        raise ValueError('Field not found')
-    types, depths, sand, silt, clay = define_soil_texture(obj, use_richards)
-    texture = {
-        'soil_types': types,
-        'depths': depths,
-        'sand': sand,
-        'silt': silt,
-        'clay': clay
-    }
-    return texture
 
 def objective(trial, args, envs):
     print(f"\n--- Starting Trial {trial.number} ---")
@@ -168,13 +141,6 @@ def test(train_envs, hyperparameters, actor_model):
 
     model.actor.load_state_dict(torch.load(actor_model))
     model.validate(log_results=True)
-
-
-def get_ga_policy(policy_path):
-    with open(policy_path, 'r') as f:
-        ga_results = json.load(f)
-    policy = ga_results['best_policy']
-    return policy
 
 
 def main(args):

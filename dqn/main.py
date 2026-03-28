@@ -6,18 +6,7 @@ from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_confi
 from aquacrop.aquacrop.utils import prepare_weather, get_filepath
 import argparse
 import json
-
-
-def str_to_bool(value: str) -> bool:
-    """Converts a string representation of truth to True or False."""
-    if isinstance(value, bool):  # If already a bool, return it
-        return value
-    if value.lower() in ('yes', 'true', 't', 'y', '1'):
-        return True
-    elif value.lower() in ('no', 'false', 'f', 'n', '0'):
-        return False
-    else:
-        raise argparse.ArgumentTypeError(f"'{value}' is not a valid boolean value. Use 'true' or 'false'.")
+from utils.methods import str_to_bool, get_ga_policy
 
 
 def train(train_envs, test_envs, hyperparameters, qnet_model):
@@ -36,11 +25,6 @@ def train(train_envs, test_envs, hyperparameters, qnet_model):
 
     model.learn(total_time_steps=hyperparameters['train_time_steps'])
 
-def get_ga_policy(policy_path):
-    with open(policy_path, 'r') as f:
-        ga_results = json.load(f)
-    policy = ga_results['best_policy']
-    return policy
 
 def main(args):
     if args.n_step_td < 1:

@@ -246,6 +246,10 @@ class SAC:
         self.expert_actions_prob_init = 0.5
         self.bc_weight = 0.1
         self.entropy_weight = 0.78
+        self.sirp_id = 136
+        self.treatment_id = 6
+        self.mode = 'train'
+
         self._init_hyperparameters(hyperparameters)
 
         if self.ga_policy:
@@ -283,10 +287,10 @@ class SAC:
         else:
             action_type = 'desc'
 
-        self.actor_model_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_actor.pth'
-        self.critic_model_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_critic.pth'
-        self.log_file_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_training_log.txt'
-        self.result_file_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_test_results.json'
+        self.actor_model_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_actor.pth'
+        self.critic_model_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_critic.pth'
+        self.log_file_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_training_log.txt'
+        self.result_file_path = f'./sac_exp/{self.seed}_d{self.days_to_irr}_n{self.n_step_td}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_test_results.json'
 
         # Initialize networks
         self.actor = actor_class(self.obs_dim, self.action_dim)
@@ -303,8 +307,9 @@ class SAC:
         self.scheduler_actor = ExponentialLR(self.actor_optim, gamma=0.9995)
         self.scheduler_critic = ExponentialLR(self.critic_optim, gamma=0.9995)
 
-        with open(self.log_file_path, 'w') as f:
-            f.write(str(hyperparameters))
+        if self.mode == 'train':
+            with open(self.log_file_path, 'w') as f:
+                f.write(str(hyperparameters))
 
         # Automatic entropy tuning
         if self.auto_entropy_tuning:

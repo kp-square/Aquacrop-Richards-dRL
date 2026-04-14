@@ -79,6 +79,47 @@ def validate_results(env, actor, num, seed, use_base_policy=False):
     return env.simcalyear, sum(rewards), irr_results
 
 
+def validate_results_field_irr(env, field_irr, num, seed):
+    """Evaluate profit using the actual irrigation schedule applied in the field."""
+    env.random_init = False
+    obs, _ = env.reset(options={'idx_year': num}, seed=num + seed)
+    action_type = 'Box' if type(env.action_space) is gym.spaces.Box else 'Discrete'
+    rewards = []
+    done = False
+    irr_results = {}
+
+    # Index field_irr by (month, day) for quick lookup
+    irr_lookup = {}
+    for _, row in field_irr.iterrows():
+        key = (row['DATE'].month, row['DATE'].day)
+        irr_lookup[key] = row['irr_depth']
+
+    while not done:
+        dap = env.model._init_cond.dap
+        current_date = datetime(year=env.simcalyear, month=env.month, day=env.day) + timedelta(days=dap - 1)
+        irr_depth = irr_lookup.get((current_date.month, current_date.day), 0.0)
+
+        if action_type == 'Discrete':
+            if env.action_set == 'binary':
+                action = 1 if irr_depth > 0 else 0
+            else:
+                # find closest action_depth index
+                action = int(np.argmin([abs(d - irr_depth) for d in env.action_depths]))
+        else:
+            action = np.array([np.clip(irr_depth / env.max_irr, 0.0, 1.0)], dtype=np.float32)
+
+        obs, reward, terminated, truncated, _ = env.step(action)
+        irr_depth = env.action_depths[int(action)]
+        rewards.append(reward)
+        irr_results[f'{current_date}'] = irr_depth
+        done = terminated or truncated
+        if done:
+            break
+
+    env.random_init = True
+    return env.simcalyear, sum(rewards), irr_results
+
+
 def run_episode_and_get_results(env, actor, critic, num, max_time_steps_per_episode, seed, deterministic):
     obs, _ = env.reset(options={'idx_year': num}, seed=num + seed)
     done = False
@@ -128,6 +169,15 @@ def val_worker_unpacker(params):
     torch.manual_seed(seed)
     torch.use_deterministic_algorithms(True)
     return validate_results(*params)
+
+
+def field_irr_worker_unpacker(params):
+    seed = params[-1]
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.use_deterministic_algorithms(True)
+    return validate_results_field_irr(*params)
 
 
 def env_worker(env_id, env, cmd_q, res_q):
@@ -538,6 +588,42 @@ class PPO:
         avg_reward = sum(rewards) / max(1, len(rewards))
         max_reward = max(rewards)
         return avg_reward, max_reward, all_irr_results
+
+    def evaluate_on_field_irrigation(self, field_irr, use_test_envs):
+        if use_test_envs:
+            without_replacement = [self.number_of_training_years + (i % self.val_years) for i in
+                                   (range(self.val_envs_n))]
+        else:
+            without_replacement = [i % self.number_of_training_years for i in (range(self.train_envs_per_batch))]
+
+        rewards = []
+        rewards_yearly = {}
+        params = []
+        all_irr_results = {}
+        if self.parallel:
+            for i, _num in enumerate(without_replacement):
+                params.append((self.train_envs[i], field_irr, _num, self.seed + i))
+            try:
+                with ProcessPoolExecutor(mp_context=ctx) as executor:
+                    for simcalyear, reward, irr_results in executor.map(field_irr_worker_unpacker, params):
+                        rewards.append(reward)
+                        all_irr_results[simcalyear] = irr_results
+                        rewards_yearly[simcalyear] = reward
+            except KeyboardInterrupt:
+                print("Caught KeyboardInterrupt, shutting down workers...")
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
+        else:
+            for i, _num in enumerate(without_replacement):
+                simcalyear, reward, irr_results = validate_results_field_irr(
+                    self.train_envs[i], field_irr, _num, self.seed + i)
+                rewards.append(reward)
+                all_irr_results[simcalyear] = irr_results
+                rewards_yearly[simcalyear] = reward
+
+        avg_reward = sum(rewards) / max(1, len(rewards))
+        max_reward = max(rewards)
+        return avg_reward, max_reward, all_irr_results, rewards_yearly
 
     def validate(self, log_results=False, allyears = False):
         self.actor.eval()

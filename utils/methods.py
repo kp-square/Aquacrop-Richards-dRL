@@ -1,6 +1,7 @@
 from aquacrop.simulation_script import load_field_object, define_soil_texture
 import argparse
 import json
+import pandas as pd
 
 
 def str_to_bool(value: str) -> bool:
@@ -28,6 +29,15 @@ def load_field_texture(sirp_id, treatment_id, use_richards):
         'clay': clay
     }
     return texture
+
+
+def load_field_irrigation(sirp_id, treatment_id):
+    obj = load_field_object(sirp_id, treatment_id, 2019, 'cotton')
+    if not obj:
+        raise ValueError('Field not found')
+    irr = obj.irr[['DATE', 'irr_depth']].copy()
+    irr['DATE'] = pd.to_datetime(irr['DATE'])
+    return irr
 
 
 def get_ga_policy(policy_path):

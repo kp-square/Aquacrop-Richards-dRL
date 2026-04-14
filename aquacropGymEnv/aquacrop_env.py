@@ -49,7 +49,7 @@ south_carolina_cotton_config = dict(
     simcalyear=2018,
     simstartyear=2003,
     use_richards=True,
-    random_init=True,
+    random_init=False,
     soil_texture={'soil_types': ['LoamySand', 'LoamySand', 'SandyLoam', 'LoamySand', 'LoamySand', 'LoamySand' ],
                   'depths': [0.15, 0.3, 0.46, 0.61, 0.76, 0.91],
                   'sand': [80.8, 80.8, 78.8, 82.8, 80.4, 82.8],

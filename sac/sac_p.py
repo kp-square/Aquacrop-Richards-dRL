@@ -347,15 +347,23 @@ class SAC:
 
     
     def select_action(self, obs, deterministic=False):
-        """Select action from the policy."""
+        """Select action from the policy. obs can be a single observation or a list/batch."""
         with torch.no_grad():
-            obs_tensor = torch.FloatTensor(obs).unsqueeze(0)
+            obs_tensor = torch.FloatTensor(obs)
+            # If single observation (1-D), add batch dim; otherwise keep as batch
+            single = obs_tensor.ndim == 1
+            if single:
+                obs_tensor = obs_tensor.unsqueeze(0)
             if self.discrete:
                 action, log_prob, probs, entropy = self.actor.sample(obs_tensor, deterministic)
-                return action.squeeze(0), log_prob.squeeze(0)
+                if single:
+                    return action.squeeze(0), log_prob.squeeze(0)
+                return action, log_prob
             else:
                 action, log_prob = self.actor.sample(obs_tensor, deterministic)
-                return action.squeeze(0).numpy(), log_prob.item()
+                if single:
+                    return action.squeeze(0).numpy(), log_prob.item()
+                return action.numpy(), log_prob.squeeze(-1).numpy()
 
     
     def update(self):
@@ -616,7 +624,7 @@ class SAC:
                         episode_rewards.append(transition[2])
                         episode_count += 1
 
-            if time_steps_so_far % self.episode_length or self.counter % self.episode_length:
+            if time_steps_so_far % self.episode_length == 0:
                 random.shuffle(without_replacement)
 
             if len(self.replay_buffer) > self.learning_starts:

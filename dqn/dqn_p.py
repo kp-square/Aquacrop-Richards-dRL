@@ -33,7 +33,7 @@ def validate_results(env, actor, num, seed, use_base_policy=False):
             with torch.no_grad():
                 obs_tensor = torch.FloatTensor(obs).unsqueeze(0)
                 q_values = actor(obs_tensor)
-                action = torch.argmax(q_values, dim=1).cpu().numpy()
+                action = int(torch.argmax(q_values, dim=1).item())
         else:
             # Base policy fallback
             if obs[0] > 0.4 and obs[1] < 120 and sum([obs[8] + obs[10] + obs[12] + obs[14]]) < 10.0:

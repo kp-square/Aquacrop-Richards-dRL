@@ -284,6 +284,7 @@ class PPO:
         self.mode = 'train'
         self.sirp_id = 136
         self.treatment_id = 6
+        self.forecast = True
 
         self._init_hyperparameters(hyperparameters)
 
@@ -315,10 +316,11 @@ class PPO:
         else:
             action_type = 'desc'
 
-        self.actor_model_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_actor.pth'
-        self.critic_model_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_critic.pth'
-        self.log_file_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_training_log.txt'
-        self.result_file_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_test_results.json'
+        fc = '' if self.forecast else '_no_forecast'
+        self.actor_model_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_actor{fc}.pth'
+        self.critic_model_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_critic{fc}.pth'
+        self.log_file_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_training_log{fc}.txt'
+        self.result_file_path = f'./ppo_exp/{self.seed}_d{self.days_to_irr}_{self.model_type}_{action_type}_{self.sirp_id}_{self.treatment_id}_test_results{fc}.json'
 
         if self.mode == 'train':
             with open(self.log_file_path, 'w') as f:

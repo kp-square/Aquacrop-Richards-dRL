@@ -216,6 +216,7 @@ class AquaCropEnv(gym.Env):
         self.soil_texture = config["soil_texture"]
         self.get_weather_obs = config["get_weather_obs"]
         self.use_intermediate_reward = config["use_intermediate_reward"]
+        self.use_forecast = config.get("use_forecast", True)
         self.np_random = None
         self.logging = False
 
@@ -249,7 +250,7 @@ class AquaCropEnv(gym.Env):
         self.tsteps = 0
         self.action_depths = []
         if self.observation_set in ['default', ]:
-            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(3 + 1 + 4 + self.days_to_irr * 2, ), dtype=np.float32)
+            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(3 + 1 + 4 + (self.days_to_irr * 2 if self.use_forecast else 0), ), dtype=np.float32)
 
         if self.action_set == 'smt4':
             self.action_space = spaces.Box(low=-1., high=1., shape=(4,), dtype=np.float32)
@@ -468,9 +469,9 @@ class AquaCropEnv(gym.Env):
             +
             [_ for _ in gs_1h]
             +
-            [_ for _ in next_weather_obs_daily[:, 0]/50.0]
+            ([_ for _ in next_weather_obs_daily[:, 0]/50.0] if self.use_forecast else [])
             +
-            [_ for _ in next_weather_obs_daily[:, 1]/8.0]
+            ([_ for _ in next_weather_obs_daily[:, 1]/8.0] if self.use_forecast else [])
         )
         # total length: 28
 

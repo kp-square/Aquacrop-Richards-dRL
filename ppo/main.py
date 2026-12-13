@@ -1,5 +1,5 @@
-from ppo import PPO
-from network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
+from .ppo import PPO
+from .network import ActorFeedForwardContNN, CriticFeedForwardNN, ActorFeedForwardDiscreteNN
 import torch
 import sys
 from aquacropGymEnv.aquacrop_env import AquaCropEnv, south_carolina_cotton_config
@@ -135,7 +135,7 @@ def test(train_envs, hyperparameters, actor_model, eval_on_field_irr=False, fiel
                     train_envs=train_envs, **hyperparameters)
 
     if eval_on_field_irr:
-        mean_reward, max_reward, irr_results, rewards_yearly = model.evaluate_on_field_irrigation(field_irr, use_test_envs=True)
+        mean_reward, max_reward, test_results = model.evaluate_on_field_irrigation(field_irr, use_test_envs=True)
         print(f'Mean reward: {mean_reward:.2f}\nMax reward: {max_reward:.2f}')
         return
 
@@ -223,7 +223,7 @@ def main(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     # mode, actor_model, critic_model, seed
-    parser.add_argument("--mode", type=str, required=False, default='test')
+    parser.add_argument("--mode", type=str, required=False, default='train')
     parser.add_argument("--actor_model", type=str, required=False, default='')
     parser.add_argument("--critic_model", type=str, required=False, default='')
     parser.add_argument("--seed", type=int, required=False, default=68)
@@ -234,7 +234,7 @@ if __name__ == '__main__':
     parser.add_argument("--action_set", type=str, required=False, default='depth_discreet')
     parser.add_argument("--n-trials", type=int, required=False, default=200)
     parser.add_argument("--use_base_policy", type=str_to_bool, required=False, metavar='{true/false}', default=False)
-    parser.add_argument("--eval_on_field_irr", type=str_to_bool, required=False, metavar='{true/false}', default=True)
+    parser.add_argument("--eval_on_field_irr", type=str_to_bool, required=False, metavar='{true/false}', default=False)
     parser.add_argument("--year", type=int, required=False, default=0)
     parser.add_argument("--train_time_steps", type=int, required=False, default=40_000)
     parser.add_argument("--batch_size", type=int, required=False, default=64)

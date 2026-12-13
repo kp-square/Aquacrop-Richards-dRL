@@ -600,6 +600,7 @@ class PPO:
         rewards_yearly = {}
         params = []
         all_irr_results = {}
+        test_results = {}
         if self.parallel:
             for i, _num in enumerate(without_replacement):
                 params.append((self.train_envs[i], field_irr, _num, self.seed + i))
@@ -607,8 +608,9 @@ class PPO:
                 with ProcessPoolExecutor(mp_context=ctx) as executor:
                     for simcalyear, reward, irr_results in executor.map(field_irr_worker_unpacker, params):
                         rewards.append(reward)
-                        all_irr_results[simcalyear] = irr_results
-                        rewards_yearly[simcalyear] = reward
+                        test_results[simcalyear] = {}
+                        test_results[simcalyear]['irr'] = irr_results
+                        test_results[simcalyear]['reward'] = reward
             except KeyboardInterrupt:
                 print("Caught KeyboardInterrupt, shutting down workers...")
                 executor.shutdown(wait=False, cancel_futures=True)
@@ -618,12 +620,15 @@ class PPO:
                 simcalyear, reward, irr_results = validate_results_field_irr(
                     self.train_envs[i], field_irr, _num, self.seed + i)
                 rewards.append(reward)
-                all_irr_results[simcalyear] = irr_results
-                rewards_yearly[simcalyear] = reward
-
+                test_results[simcalyear] = {}
+                test_results[simcalyear]['irr'] = irr_results
+                test_results[simcalyear]['reward'] = reward
+               
+        with open(self.result_file_path, 'w') as f:
+            json.dump(test_results, f, indent=2)
         avg_reward = sum(rewards) / max(1, len(rewards))
         max_reward = max(rewards)
-        return avg_reward, max_reward, all_irr_results, rewards_yearly
+        return avg_reward, max_reward, test_results
 
     def validate(self, log_results=False, allyears = False):
         self.actor.eval()

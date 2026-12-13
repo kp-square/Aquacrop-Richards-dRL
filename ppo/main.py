@@ -178,7 +178,8 @@ def main(args):
         'bc_lambda_2': args.bc_lambda_2,
         'mode': args.mode,
         'sirp_id': args.sirp_id,
-        'treatment_id': args.treatment_id
+        'treatment_id': args.treatment_id,
+        'forecast': args.forecast
     }
 
     use_richards = args.use_richards
@@ -199,6 +200,7 @@ def main(args):
     config['action_set'] = action_set
     config['days_to_irr'] = args.days_to_irr
     config['normalize_reward'] = args.normalize_rewards
+    config['use_forecast'] = args.forecast
     config['soil_texture'] = load_field_texture(args.sirp_id, args.treatment_id, use_richards)
     field_irr = load_field_irrigation(args.sirp_id, args.treatment_id) if args.eval_on_field_irr else None
 
@@ -256,6 +258,7 @@ if __name__ == '__main__':
     parser.add_argument("--bc_lambda_2", type=float, required=False, default=0.995)
     parser.add_argument("--sirp_id", type=int, required=False, default=136)
     parser.add_argument("--treatment_id", type=int, required=False, default=6)
+    parser.add_argument("--forecast", type=str_to_bool, required=False, metavar='{true/false}', default=True)
     args = parser.parse_args()
     if not args.optimize:
         main(args)
